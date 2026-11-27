@@ -1,3 +1,13 @@
+# FRAME 1.0.0 (unreleased follow-up) · unexpected-exit popup · 27 November 2026
+
+- The "FRAME closed unexpectedly" note is now a dismissible card at the top right inside the FRAME window (same style as the save notifications; it never appears outside the window) with Export diagnostics / Dismiss, instead of a box in the Capture page.
+- Fixed Capture-page text ("Change hotkey") being clipped on the right when a note made the column scroll; the scroll bar now has its own space beside the column.
+- The Settings footer note about what saves immediately sits further below, so it no longer looks like part of Advanced settings.
+- Cinematic D: fine, wind-driven sand now blows across the ground under the stone, with varied gusts and lulls, small grains that have weight, roll and bounce, and a colour and brightness that follow the light and shadow on the ground.
+- The update flow now shows "What's new": the release notes of the available version appear in Settings > General and in the install confirmation (see UPDATES.md). Notes for the next release are drafted in docs/release-notes/1.1.0.md.
+- The "Dark / No Bullshit" mode is now simply called "Dark".
+- Not packaged; recording, audio and FFmpeg behavior unchanged.
+
 # FRAME 1.0.0 · first stable GitHub release · 28 October 2026
 
 - Repository maintenance after release: personal agent files were removed from all published branch/tag history, with local copies retained. App/release bytes are unchanged; see `HISTORY_CLEANUP.md` for verification and the GitHub cache limitation.
