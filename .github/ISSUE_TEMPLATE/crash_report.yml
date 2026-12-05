@@ -1,0 +1,43 @@
+name: Crash report
+description: FRAME closed unexpectedly (opened by "Upload crash report" in FRAME).
+title: "[Crash] "
+labels: ["crash"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues on GitHub are public.** The details below were filled in by FRAME with user and computer names removed; please read them and remove anything personal before you submit.
+        **Paste first, attach only if asked.** For more detail, use **Copy report** on FRAME's crash card (or Settings › Help and feedback) and paste the text into "Report text" below. Only attach the diagnostics ZIP if you are asked to.
+  - type: input
+    id: version
+    attributes:
+      label: FRAME version
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+  - type: textarea
+    id: crash-details
+    attributes:
+      label: Crash details
+      description: Filled in by FRAME from its crash file (personal names removed).
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report text
+      description: Optional. Paste the text from FRAME's "Copy report" button here.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: doing
+    attributes:
+      label: What were you doing when FRAME closed?
+      description: For example "Shadow Recording was running while playing a game", "I pressed Stop on a drag video".
+    validations:
+      required: false

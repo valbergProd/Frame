@@ -35,7 +35,7 @@ public sealed class Settings
     public int OutputHeight { get; set; }
     public bool Combined { get; set; }
     public bool Cursor { get; set; } = true;
-    // Desktop audio is on for new installations (user decision 2026-10-13); a saved choice always wins (settings files
+    // Desktop audio is on for new installations; a saved choice always wins (settings files
     // contain every key). Microphone stays opt-in. Both follow the Windows default devices unless a device is chosen.
     public bool DesktopAudio { get; set; } = true;
     public bool Microphone { get; set; }
@@ -44,6 +44,12 @@ public sealed class Settings
     public int ReplaySeconds { get; set; } = 300;
     public int ShadowUiVersion { get; set; } = 1;
     public int ReplayBudgetMb { get; set; } = 1024;
+    // Optional disk limit for the replay buffer. Off (default): no budget, the buffer is limited by the replay length only and the user lowers the recording
+    // quality if it becomes too much for the PC. On: ReplayBudgetMb applies as before and may shorten the history.
+    public bool ReplayBudgetEnabled { get; set; }
+    // Not saved: the sound is restored to the level the programs play, independent of the Windows volume slider of the playback device (set for Advanced capture recordings, see AudioGain).
+    [System.Text.Json.Serialization.JsonIgnore] public bool NormalizeSystemVolume { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public long ReplayBudgetBytes => ReplayBudgetEnabled ? (long)ReplayBudgetMb * 1024 * 1024 : long.MaxValue;
     // 0.5.5: Sound/Volume (recording cues) and ReduceMotion/AtmosphereVersion were removed (FRAME makes no sounds; decorative
     // motion follows visibility and the Windows animation setting). 0.6.0: Toolbar (the floating "On-screen controls" for manual
     // recording) and LightTheme (the "Light appearance" checkbox, replaced by the visual modes) were removed. Older settings
@@ -67,6 +73,24 @@ public sealed class Settings
     public bool MinimizeOnGameStart { get; set; } = true;
     // Last folder used by the editor's Save to… ("" = none yet). Save clip always uses <OutputDirectory>\Trimmed Clips.
     public string TrimSaveDirectory { get; set; } = "";
+    // Quick capture (integrated from FRAME Advanced Capture Videos folder default = the
+    // old Advanced default (Videos\FRAME\Advanced, not listed in the Library); stills folder "" = a "Stills" folder inside it.
+    public string QuickVideosDirectory { get; set; } = QuickCaptureFolders.DefaultVideos;
+    public string QuickStillsDirectory { get; set; } = "";
+    // True once the one-time, read-only import of %LOCALAPPDATA%\FRAME Advanced\settings.json has been tried (kept whatever the result).
+    public bool QuickCaptureImported { get; set; }
+    // Advanced capture video settings: independent of Shadow Recording's. Defaults = Advanced Capture 0.2.1's. The capture
+    // engine (FFmpeg path) is shared; sound = the Windows default playback device unless muted, the microphone is never recorded.
+    public int AdvancedFps { get; set; } = 60;
+    public int AdvancedBitrateMbps { get; set; } = 20;
+    public int AdvancedOutputHeight { get; set; }
+    public bool AdvancedCursor { get; set; } = true;
+    public string AdvancedEncoder { get; set; } = "auto";
+    public bool AdvancedRecordAudio { get; set; } = true;
+    // True once Advanced's video settings (above) were also imported (the folders/shortcuts import has its own flag, QuickCaptureImported).
+    public bool QuickCaptureVideoImported { get; set; }
+    public bool QuickCaptureAutomaticImported { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public string EffectiveQuickStills => QuickCaptureFolders.EffectiveStills(QuickVideosDirectory, QuickStillsDirectory);
     // Sharing preferences: local and non-sensitive only (no accounts or tokens).
     public string SharePreset { get; set; } = "youtube";
     public string ShareExportDirectory { get; set; } = "";
@@ -74,7 +98,7 @@ public sealed class Settings
     public CustomDestination? ShareCustom { get; set; }
     // "Open" (0.5.4): brings FRAME to the front from anywhere, also from the tray. "Shadow" (0.5.4): starts/stops Shadow
     // Recording; not set until the user chooses one (never takes over a combination). Key 0 = not set.
-    public Hotkey[] Hotkeys { get; set; } = [new("Record", 6, 0x52), new("Pause", 6, 0x50), new("Replay", 6, 0x53), new("Monitors", 6, 0x4D), new("Open", 3, 0x46), new("Shadow", 0, 0)];
+    public Hotkey[] Hotkeys { get; set; } = [new("Record", 6, 0x52), new("Pause", 6, 0x50), new("Replay", 6, 0x53), new("Monitors", 6, 0x4D), new("Open", 3, 0x46), new("Shadow", 0, 0), .. QuickCaptureHotkeys.Defaults];
     public static readonly Hotkey DefaultOpen = new("Open", 3, 0x46); // Ctrl + Alt + F
     public void Validate()
     {
@@ -87,6 +111,10 @@ public sealed class Settings
         if (ShareExportDirectory.Length > 0 && !Path.IsPathFullyQualified(ShareExportDirectory)) throw new ArgumentException("Choose an absolute export folder.");
         if (ShareCustom is { } custom && (custom.Name.Trim().Length is 0 or > 40 || !ShareDestinations.ValidUrl(custom.Url))) throw new ArgumentException("Custom destination needs a name and an http(s) address.");
         if (!Enum.IsDefined(ShareQuality)) throw new ArgumentException("Unknown export quality.");
+        if (AdvancedFps is not (30 or 60 or 120)) throw new ArgumentException("Advanced capture: choose 30, 60 or 120 FPS.");
+        if (AdvancedBitrateMbps is < 2 or > 200 || AdvancedOutputHeight is not (0 or 720 or 1080 or 1440 or 2160)) throw new ArgumentException("Advanced capture: the video quality is outside the supported range.");
+        if (!Path.IsPathFullyQualified(QuickVideosDirectory)) throw new ArgumentException("Choose an absolute folder for Quick capture videos.");
+        if (QuickStillsDirectory.Length > 0 && !Path.IsPathFullyQualified(QuickStillsDirectory)) throw new ArgumentException("Choose an absolute folder for Quick capture stills.");
     }
 }
 // Settings that change how video/audio is captured (Settings › Apply): with capture running they need Shadow Recording to
@@ -94,7 +122,7 @@ public sealed class Settings
 public static class CaptureSettings
 {
     public static bool Differ(Settings a, Settings b) =>
-        a.Fps != b.Fps || a.OutputHeight != b.OutputHeight || a.BitrateMbps != b.BitrateMbps || a.ReplayBudgetMb != b.ReplayBudgetMb
+        a.Fps != b.Fps || a.OutputHeight != b.OutputHeight || a.BitrateMbps != b.BitrateMbps || a.ReplayBudgetEnabled != b.ReplayBudgetEnabled || (a.ReplayBudgetEnabled && a.ReplayBudgetMb != b.ReplayBudgetMb)
         || (a.OutputDevice ?? "") != (b.OutputDevice ?? "") || (a.InputDevice ?? "") != (b.InputDevice ?? "") || a.Cursor != b.Cursor || a.Combined != b.Combined
         || a.FfmpegPath != b.FfmpegPath || a.Encoder != b.Encoder || a.DesktopAudio != b.DesktopAudio || a.Microphone != b.Microphone;
 }
@@ -115,6 +143,10 @@ public static class SettingsStore
             s.Hotkeys = [.. s.Hotkeys, s.Hotkeys.Any(h => h.Modifiers == Settings.DefaultOpen.Modifiers && h.Key == Settings.DefaultOpen.Key) ? new Hotkey("Open", 0, 0) : Settings.DefaultOpen];
         // Settings from before the Shadow Recording hotkey: add it as "not set" (every existing binding is kept).
         if (!s.Hotkeys.Any(h => h.Action == "Shadow")) s.Hotkeys = [.. s.Hotkeys, new Hotkey("Shadow", 0, 0)];
+        // Settings from before the optional disk limit: the limit used to be always on. A budget the user changed from the default stays on; the untouched default is dropped (no limit).
+        if (!document.RootElement.TryGetProperty(nameof(Settings.ReplayBudgetEnabled), out _)) s.ReplayBudgetEnabled = s.ReplayBudgetMb != 1024;
+        // Settings from before Quick capture: add its shortcuts as "not set".
+        s.Hotkeys = QuickCaptureHotkeys.WithDefaults(s.Hotkeys);
         s.Validate(); return s;
     }
     public static void Save(string path, Settings settings)

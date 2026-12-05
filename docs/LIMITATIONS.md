@@ -41,3 +41,6 @@ Windows startup replay, GIF conversion, click effects, DND integration and third
 5. Add device-loss/reconnect and session-ending integration tests, long-run soak tests and bounded disk caches.
 6. Strengthen selection geometry/temporal semantics, screenshot refinements, accessibility and DPI acceptance.
 7. Establish licensing, code signing, an installer/update path and a supported runtime maintenance policy before public release.
+
+## Advanced capture
+Stopping a Drag and capture video while the recorded area has not changed at all is not yet verified. If such a recording does not finish, its files are kept under Settings › Storage › Recovery files.

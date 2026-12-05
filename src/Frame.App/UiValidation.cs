@@ -101,7 +101,7 @@ public partial class MainWindow
             }
             var advancedSection = sections[^1];
             Check("Advanced settings is last, collapsed, and holds FFmpeg and encoder", !advancedSection.IsExpanded && SettingsPage.Children.IndexOf(advancedSection) > SettingsPage.Children.IndexOf(SettingsSection("General")) && SettingsRows("Advanced settings").Select(RowTitle).SequenceEqual(["FFmpeg", "Video encoder", "Diagnostics"]));
-            Check("Every hotkey is listed once and no screenshot shortcut returns", hotkeyButtons.Count == settings.Hotkeys.Length && hotkeyButtons.All(b => b.Tag is Hotkey h && h.Action != "Screenshot"));
+            Check("Every hotkey is listed once and no screenshot shortcut returns", hotkeyButtons.Count == settings.Hotkeys.Count(h => !QuickCaptureHotkeys.IsQuick(h.Action)) && hotkeyButtons.All(b => b.Tag is Hotkey h && h.Action != "Screenshot"));
             foreach (var x in sections) x.IsExpanded = true;
             UpdateLayout(); await Task.Delay(300); SaveElement(SettingsPage, Path.ChangeExtension(path, ".settings-full.png")); // after the body fade-in
             foreach (var x in sections) x.IsExpanded = false;

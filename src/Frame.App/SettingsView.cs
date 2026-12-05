@@ -96,8 +96,9 @@ public partial class MainWindow
     // Restrained section heading: light title, quiet description, hairline above (except the first).
     void Section(Panel panel, string title, string description)
     {
-        if (panel.Children.Count > 0) panel.Children.Add(Hairline(new Thickness(0, 26, 0, 0)));
-        panel.Children.Add(new TextBlock { Text = title, FontSize = 19, FontWeight = FontWeights.Light, Margin = new Thickness(0, panel.Children.Count > 0 ? 20 : 0, 0, 4) });
+        bool first = panel.Children.Count == 0 || (panel.Children.Count == 1 && panel.Children[0] is FrameworkElement { Tag: "PageNote" }); // the page note above the first section does not count
+        if (!first) panel.Children.Add(Hairline(new Thickness(0, 26, 0, 0)));
+        panel.Children.Add(new TextBlock { Text = title, FontSize = 19, FontWeight = FontWeights.Light, Margin = new Thickness(0, first ? 0 : 20, 0, 4) });
         panel.Children.Add(MutedText(description, 11, new Thickness(0, 0, 0, 8)));
     }
     // Collapsible section (Recording, General, Advanced settings): the Advanced QuietExpander look (circle chevron, 15 px header,
@@ -162,11 +163,12 @@ public partial class MainWindow
     {
         SettingsPage.Children.Clear(); hotkeyButtons.Clear(); applyFields.Clear(); applyButton = null;
         var page = SettingsPage;
+        var scope = MutedText("These settings are for FRAME and Shadow Recording (and manual recording) only, not for Advanced capture. Advanced capture has its own folders, shortcuts and video settings on its page; only the FFmpeg engine is shared.", 11, new Thickness(0, 0, 0, 16)); scope.Tag = "PageNote"; page.Children.Add(scope);
 
         Section(page, "Hotkeys", "Click a shortcut and press the new key or combination. Esc cancels.");
         // Display order only: saving a shadow recording is the primary action, then starting/stopping it, then manual recording; the stored order of
         // settings.Hotkeys is unchanged (Apply writes them back in that order).
-        foreach (var h in settings.Hotkeys.OrderBy(h => h.Action switch { "Replay" => 0, "Shadow" => 1, "Record" => 2, "Pause" => 3, _ => 4 }))
+        foreach (var h in settings.Hotkeys.Where(h => !QuickCaptureHotkeys.IsQuick(h.Action)).OrderBy( /* the Advanced capture shortcuts are set on the Advanced capture page only (user, 2026-11-28); they stay in settings.Hotkeys, so conflicts are still checked */ h => h.Action switch { "Replay" => 0, "Shadow" => 1, "Record" => 2, "Pause" => 3, _ => 4 }))
         {
             var button = new Button { Content = FormatHotkey(h), Tag = h, HorizontalContentAlignment = HorizontalAlignment.Left, FontFamily = new FontFamily("Segoe UI Semibold"), Padding = new Thickness(14, 8, 14, 8), MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Left };
             string title = h.Action switch { "Replay" => "Save shadow recording", "Shadow" => "Start / stop shadow recording", "Record" => "Start / stop manual recording", "Pause" => "Pause / resume recording", "Monitors" => "Open capture source", "Open" => "Show FRAME window", _ => h.Action };
@@ -224,12 +226,16 @@ public partial class MainWindow
         }));
         refresh.HorizontalAlignment = HorizontalAlignment.Left; Pair(rec, "Audio devices", refresh, "Listed only on request; Windows sound settings stay unchanged");
         var bitrate = Field(settings.BitrateMbps.ToString()); Pair(rec, "Video bitrate", bitrate, "2–200 Mbps");
-        var replay = Field(settings.ReplaySeconds.ToString());
-        var presets = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        foreach (int seconds in new[] { 15, 30, 60, 120, 300, 600 }) { int s = seconds; var chip = ActionButton(s < 60 ? s + "s" : s / 60 + "m", () => replay.Text = s.ToString()); chip.Padding = new Thickness(10, 5, 10, 5); chip.MinHeight = 28; chip.FontSize = 12; chip.Margin = new Thickness(0, 0, 6, 0); presets.Children.Add(chip); }
-        var replayBox = new StackPanel(); replayBox.Children.Add(replay); replayBox.Children.Add(presets); Pair(rec, "Replay duration", replayBox, "5–3600 seconds of shadow history");
-        TooltipPolish.Describe(replay, "Set how much recent footage to retain");
-        var budget = Field(settings.ReplayBudgetMb.ToString()); Pair(rec, "Replay disk budget", budget, "64–32768 MB; duration may be shortened");
+        // Replay duration is set on the Capture page (the slider next to the stone); it is not repeated here (user, 2026-11-28).
+        // Optional disk limit (2026-11-28): off = no budget; lower the recording quality if the buffer becomes too much for the PC.
+        var budgetCheck = Toggle("Limit the disk space used by the replay buffer", settings.ReplayBudgetEnabled);
+        TooltipPolish.Describe(budgetCheck, "Off: the buffer is limited by the replay duration only. On: it never uses more than the limit below, and the history may become shorter than the replay duration");
+        var budget = Field(settings.ReplayBudgetMb.ToString()); budget.IsEnabled = budgetCheck.IsChecked == true; budget.Margin = new Thickness(0, 4, 0, 0);
+        budgetCheck.Checked += (_, _) => budget.IsEnabled = true; budgetCheck.Unchecked += (_, _) => budget.IsEnabled = false;
+        double estimatedMb = settings.ReplaySeconds * (settings.BitrateMbps + (settings.DesktopAudio || settings.Microphone ? .192 : 0)) * Math.Max(1, settings.Combined ? 1 : selected.Count) / 8d;
+        string estimate = estimatedMb >= 1024 ? $"{estimatedMb / 1024:0.#} GB" : $"{estimatedMb:0} MB";
+        var budgetBox = new StackPanel(); budgetBox.Children.Add(budgetCheck); budgetBox.Children.Add(budget);
+        Pair(rec, "Replay disk limit", budgetBox, $"Off by default: no limit. At the current quality the replay length set on the Capture page needs about {estimate} of disk; lower the quality if that is too much. Limit: 64–32768 MB");
         var cursor = Toggle("Include mouse cursor in video", settings.Cursor);
         var combined = Toggle("Combine selected displays into their desktop arrangement (more processing)", settings.Combined);
         var captureOptions = new StackPanel(); captureOptions.Children.Add(cursor); captureOptions.Children.Add(combined); Pair(rec, "Capture", captureOptions);
@@ -264,7 +270,7 @@ public partial class MainWindow
         Pair(adv, "Diagnostics", diagnosticsBox, "Logs stay on this PC. Export creates a ZIP you can attach to a bug report");
         adv.Children.Add(MutedText("Recovery segments are retained after a failure and removed after a successful session. The replay budget excludes segments pinned by recording or export. Export re-encodes with the selected encoder to trim paused intervals. HDR and tightly synchronized multi-display/audio workflows require further hardware validation.", 11, new Thickness(0, 10, 0, 0)));
 
-        TrackIndex("Fps", fps); TrackIndex("OutputHeight", resolution); TrackText("BitrateMbps", bitrate); TrackText("ReplaySeconds", replay); TrackText("ReplayBudgetMb", budget);
+        TrackIndex("Fps", fps); TrackIndex("OutputHeight", resolution); TrackText("BitrateMbps", bitrate); TrackText("ReplayBudgetMb", budget); TrackToggle("ReplayBudgetEnabled", budgetCheck);
         Track("OutputDevice", outputDevice, () => outputDevice.SelectedIndex >= 0 ? outputs[outputDevice.SelectedIndex].Id : "", v => { int i = Array.FindIndex(outputs, d => d.Id == v); if (i >= 0) outputDevice.SelectedIndex = i; });
         Track("InputDevice", inputDevice, () => inputDevice.SelectedIndex >= 0 ? inputs[inputDevice.SelectedIndex].Id : "", v => { int i = Array.FindIndex(inputs, d => d.Id == v); if (i >= 0) inputDevice.SelectedIndex = i; });
         TrackToggle("Cursor", cursor); TrackToggle("Combined", combined);
@@ -281,11 +287,11 @@ public partial class MainWindow
             var next = CloneSettings(); next.FfmpegPath = ffmpeg.Text.Trim(); next.Encoder = encoder.SelectedIndex == 0 ? "auto" : encoders[encoder.SelectedIndex - 1].Id;
             next.CheckForUpdatesOnStartup = automaticUpdates.IsChecked == true;
             next.Fps = new[] { 30, 60, 120 }[fps.SelectedIndex]; next.OutputHeight = new[] { 0, 720, 1080, 1440, 2160 }[resolution.SelectedIndex];
-            next.BitrateMbps = int.Parse(bitrate.Text); next.ReplaySeconds = int.Parse(replay.Text); next.ReplayBudgetMb = int.Parse(budget.Text);
+            next.BitrateMbps = int.Parse(bitrate.Text); next.ReplayBudgetEnabled = budgetCheck.IsChecked == true; next.ReplayBudgetMb = budgetCheck.IsChecked == true || int.TryParse(budget.Text, out _) ? int.Parse(budget.Text) : settings.ReplayBudgetMb;
             next.OutputDevice = outputs[outputDevice.SelectedIndex].Id; next.InputDevice = inputs[inputDevice.SelectedIndex].Id;
             next.Combined = combined.IsChecked == true; next.Cursor = cursor.IsChecked == true; next.ShowSaveNotifications = toasts.IsChecked == true; next.StartWithWindows = startWindows.IsChecked == true; next.StartShadowOnLaunch = autoShadow.IsChecked == true;
             // Stored hotkey order kept (rows are shown in priority order).
-            next.Hotkeys = settings.Hotkeys.Select(h => (Hotkey)hotkeyButtons.First(b => ((Hotkey)b.Tag).Action == h.Action).Tag).ToArray(); next.Onboarded = true; next.Validate();
+            next.Hotkeys = settings.Hotkeys.Select(h => hotkeyButtons.FirstOrDefault(b => ((Hotkey)b.Tag).Action == h.Action)?.Tag is Hotkey edited ? edited : h).ToArray(); next.Onboarded = true; next.Validate();
             bool captureChanged = CaptureSettings.Differ(settings, next), ffmpegChanged = next.FfmpegPath != settings.FfmpegPath;
             if (captureChanged && engine.State is RecordingState.Recording or RecordingState.Paused or RecordingState.Starting or RecordingState.Finalizing)
                 throw new InvalidOperationException("Stop manual recording first: these settings change how video is captured. Nothing was applied yet.");
@@ -299,6 +305,12 @@ public partial class MainWindow
         });
         applyButton = ApplySettingsButton; UpdateApplyState();
         page.Children.Add(MutedText("Hotkeys, the capture folder and game minimizing save immediately. Other changes show Apply settings next to the heading.", 11, new Thickness(0, 48, 0, 20))); // well below the collapsed Advanced heading so it reads as a note for the whole page
+        // Help and feedback: the very last section of Settings, below Advanced settings and the page note (user, 2026-11-28).
+        Section(page, "Help and feedback", "Reports and ideas go to FRAME's public GitHub page. Nothing is sent until you press Submit there.");
+        var reportButton = ActionButton("Report a problem", ReportProblem); reportButton.HorizontalAlignment = HorizontalAlignment.Left; Pair(page, "Something wrong?", reportButton, "Opens a new issue form in your browser");
+        var copyButton = ActionButton("Copy report", () => CopyReport(false)); copyButton.HorizontalAlignment = HorizontalAlignment.Left; Pair(page, "Paste first", copyButton, "Copies a short system report as text, to paste into the issue");
+        var feedbackButton = ActionButton("Send feedback", SendFeedback); feedbackButton.HorizontalAlignment = HorizontalAlignment.Left; Pair(page, "Ideas or praise?", feedbackButton, "Opens a feedback form in your browser");
+        page.Children.Add(MutedText("Issues on GitHub are public: do not paste personal details. Paste first: use Copy report and paste the text into the issue. Attach the diagnostics ZIP (Advanced settings › Export diagnostics) only if asked.", 11, new Thickness(0, 2, 0, 0)));
     }
     // FormatHotkey (the single label entry point) is in HotkeyNames.cs: layout-aware key names (0.5.5).
     bool hotkeyCaptureActive;
@@ -342,6 +354,7 @@ public partial class MainWindow
     {
         if (editingHotkey == null) return;
         e.Handled = true;
+        if (e.Key == Key.Snapshot) { HotkeyEditPressed(Key.Snapshot); return; } // Windows reports Print Screen on key-up only
         uint mods = ModifierMask(Keyboard.Modifiers);
         editingHotkey.Content = mods == 0 ? "Change key…" : FormatModifiers(mods) + "…";
     }
@@ -351,13 +364,18 @@ public partial class MainWindow
         e.Handled = true; // the key belongs to the editor (no menu, focus or button activation)
         var key = e.Key == Key.System ? e.SystemKey : e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
         if (e.IsRepeat) return;
+        HotkeyEditPressed(key);
+    }
+    void HotkeyEditPressed(Key key)
+    {
+        if (editingHotkey == null) return;
         if (key == Key.Escape) { EndHotkeyEdit(); return; }
         uint mods = ModifierMask(Keyboard.Modifiers);
         if (IsModifier(key)) { editingHotkey.Content = FormatModifiers(mods) + "…"; return; }
         var button = editingHotkey; var note = editingNote!;
         var original = (Hotkey)button.Tag;
         Hotkey chosen;
-        try { chosen = HotkeyChoice.Create(original.Action, mods, (uint)KeyInterop.VirtualKeyFromKey(key), hotkeyButtons.Where(b => b != button).Select(b => (Hotkey)b.Tag)); }
+        try { chosen = HotkeyChoice.Create(original.Action, mods, (uint)KeyInterop.VirtualKeyFromKey(key), settings.Hotkeys.Where(h => h.Action != original.Action)); }
         catch (ArgumentException error) { note.Text = error.Message; note.Visibility = Visibility.Visible; button.Content = "Change key…"; return; } // keep listening
         EndHotkeyEdit(); // previous hotkeys active again before trying the new one
         try
@@ -367,7 +385,7 @@ public partial class MainWindow
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
         {
-            note.Text = error is InvalidOperationException ? FormatHotkey(chosen) + " is in use by Windows or another app. " + FormatHotkey(original) + " is kept." : "Not saved: " + error.Message;
+            note.Text = error is InvalidOperationException ? FormatHotkey(chosen) + " is in use by Windows or another app. " + (chosen.Key == 0x2C ? "Windows may use Print Screen for the Snipping Tool: turn that off in Windows Settings › Accessibility › Keyboard (\"Use the Print screen button to open screen capture\"), then try again. " : "") + FormatHotkey(original) + " is kept." : "Not saved: " + error.Message;
             DiagnosticLog.Warning("hotkeys", $"{original.Action} hotkey not changed to {FormatHotkey(chosen)}", error);
             note.Visibility = Visibility.Visible;
         }

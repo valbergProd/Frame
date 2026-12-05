@@ -80,7 +80,7 @@
       and Settings readable over it, and the sidebar tint (transparent in Original GUI). -->
  <Grid x:Name="SceneHost" Grid.RowSpan="2"/>
  <Border x:Name="SceneScrim" Grid.RowSpan="2" Background="{DynamicResource PageScrim}" Opacity="0" IsHitTestVisible="False"/>
- <Border x:Name="Sidebar" Grid.RowSpan="2" Width="190" HorizontalAlignment="Left" IsHitTestVisible="False"/>
+ <Border x:Name="Sidebar" Grid.RowSpan="2" Width="222" HorizontalAlignment="Left" IsHitTestVisible="False"/>
   <Border x:Name="TitleBarSurface" Background="{DynamicResource Raised}" UseLayoutRounding="True" SnapsToDevicePixels="True"><Grid>
    <StackPanel Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center"><TextBlock FontSize="10"><Run Text="FRAME" FontWeight="SemiBold" Foreground="{DynamicResource Text}"/><Run x:Name="ModeNameRun" Text="" Foreground="{DynamicResource Muted}"/></TextBlock></StackPanel>
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" WindowChrome.IsHitTestVisibleInChrome="True">
@@ -93,16 +93,17 @@
    <Rectangle x:Name="TitleBarEdge" Height="1" VerticalAlignment="Bottom" IsHitTestVisible="False"/>
    <Rectangle Fill="{DynamicResource Accent}" Width="56" Height="2" Margin="16,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Bottom" Opacity=".25" IsHitTestVisible="False"/>
   </Grid></Border>
- <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="190"/><ColumnDefinition/></Grid.ColumnDefinitions>
+ <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="222"/><ColumnDefinition/></Grid.ColumnDefinitions>
   <!-- Sidebar: Capture and Library at the top; Settings docked to the bottom (stays visible at any window height).
        Settings is declared last so the Tab order is Capture, Library, Settings. -->
   <DockPanel x:Name="SidebarPanel" Margin="22,40,12,0" LastChildFill="False">
    <StackPanel DockPanel.Dock="Top">
    <StackPanel Orientation="Horizontal" Margin="8,0,0,66"><Viewbox Width="29" Height="29" Margin="0,0,18,0"><Canvas Width="32" Height="32"><Path Stroke="{DynamicResource NavFrame}" StrokeThickness="2" Data="M 2,12 L 2,2 12,2 M 20,2 L 30,2 30,12 M 30,20 L 30,30 20,30 M 12,30 L 2,30 2,20"/></Canvas></Viewbox><TextBlock Text="F R A M E" FontSize="24" FontWeight="Light" VerticalAlignment="Center"/></StackPanel>
    <Button ToolTip="Manage shadow and manual recording" x:Name="CaptureNav" Content="◉   Capture" Click="HomeClick" Style="{StaticResource NavigationButton}" Tag="Selected"/>
-   <Button ToolTip="Browse and open saved captures" x:Name="LibraryNav" Content="▧   Library" Click="LibraryClick" Style="{StaticResource NavigationButton}"/>
+   <Button ToolTip="Screenshots and video of a chosen area, independent of Shadow Recording" x:Name="QuickNav" Content="◰   Advanced capture" Click="QuickClick" Style="{StaticResource NavigationButton}"/>
+   <Button ToolTip="Browse and open saved captures" x:Name="LibraryNav" Content="▧   Shadow library" Click="LibraryClick" Style="{StaticResource NavigationButton}"/>
    </StackPanel>
-   <Button ToolTip="Adjust capture preferences and hotkeys" x:Name="SettingsNav" Content="⚙   Settings" Click="SettingsClick" Style="{StaticResource NavigationButton}" DockPanel.Dock="Bottom" Margin="0,12,0,26"/>
+   <Button ToolTip="Settings: Shadow Recording preferences and hotkeys" x:Name="SettingsNav" Click="SettingsClick" Style="{StaticResource NavigationButton}" DockPanel.Dock="Bottom" Margin="0,12,0,26" AutomationProperties.Name="Settings"><TextBlock x:Name="GearGlyph" Text="⚙" FontSize="22"><TextBlock.RenderTransform><RotateTransform x:Name="GearSpin"/></TextBlock.RenderTransform></TextBlock></Button>
   </DockPanel>
   <!-- Capture layout of the active mode (every mode except Original GUI, whose Capture page is HomePage below). -->
   <Grid x:Name="CaptureHost" Grid.Column="1" Visibility="Collapsed"/>
@@ -164,10 +165,11 @@
       <StackPanel x:Name="RecentList" Visibility="Collapsed"/>
      </StackPanel>
      <StackPanel x:Name="LibraryPage" Visibility="Collapsed"><DockPanel Margin="0,0,0,18"><Button ToolTip="View captures in Windows Explorer" Content="Open folder" Click="FolderClick" DockPanel.Dock="Right" Margin="12,0,0,0"/><ComboBox ToolTip="Order the list" x:Name="LibrarySort" DockPanel.Dock="Right" SelectionChanged="LibraryChanged" SelectedIndex="0" Width="130" Margin="12,0,0,0" AutomationProperties.Name="Sort captures"><ComboBoxItem Content="Newest first"/><ComboBoxItem Content="Oldest first"/><ComboBoxItem Content="Name"/><ComboBoxItem Content="Longest first"/><ComboBoxItem Content="Largest first"/></ComboBox><ComboBox ToolTip="Filter captures by media type" x:Name="LibraryFilter" DockPanel.Dock="Right" SelectionChanged="LibraryChanged" SelectedIndex="0" Width="140" Margin="12,0,0,0"><ComboBoxItem Content="All captures"/><ComboBoxItem Content="Videos"/><ComboBoxItem Content="Images"/></ComboBox><TextBox x:Name="SearchBox" TextChanged="SearchChanged" ToolTip="Find captures by file name" AutomationProperties.Name="Search captures"/></DockPanel><StackPanel x:Name="LibraryList"/><Button ToolTip="Show the next 50 captures" x:Name="MoreButton" Content="Load 50 more" Click="MoreClick" Margin="0,16,0,0"/></StackPanel>
+     <StackPanel x:Name="QuickPage" Visibility="Collapsed"/>
      <StackPanel x:Name="SettingsPage" Visibility="Collapsed"/>
     </Grid>
    </ScrollViewer>
-   <Grid Grid.Row="2" Margin="0,18,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock x:Name="Message" Text="" Foreground="{DynamicResource Subtle}" TextWrapping="Wrap" FontSize="11" Margin="0,0,16,0"/><StackPanel Grid.Column="1"><TextBlock x:Name="StatusBadge" Foreground="{DynamicResource Subtle}" FontSize="11" HorizontalAlignment="Right"/><TextBlock x:Name="Diagnostics" Visibility="Collapsed"/></StackPanel></Grid>
+   <Grid Grid.Row="2" Margin="0,18,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Margin="0,0,16,0"><TextBlock x:Name="Message" Text="" Foreground="{DynamicResource Subtle}" TextWrapping="Wrap" FontSize="11"/><DockPanel x:Name="SavePanel" Visibility="Collapsed" Margin="0,8,0,0"><Button x:Name="SaveCloseButton" DockPanel.Dock="Right" Content="✕" Style="{StaticResource Secondary}" Height="24" MinWidth="26" Padding="6,0" FontSize="11" Margin="8,0,0,0" Visibility="Collapsed" Click="SaveCloseClick" ToolTip="Hide this" AutomationProperties.Name="Hide the saved recording"/><Button x:Name="SaveOpenButton" DockPanel.Dock="Right" Content="Open video" Style="{StaticResource Secondary}" Height="24" Padding="12,0" FontSize="11" Margin="12,0,0,0" Visibility="Collapsed" Click="SaveOpenClick" ToolTip="Open the saved video in your video player" AutomationProperties.Name="Open the saved video"/><TextBlock x:Name="SaveProgressText" DockPanel.Dock="Right" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="12,0,0,0" VerticalAlignment="Center" MinWidth="170" TextAlignment="Right" TextTrimming="CharacterEllipsis"/><ProgressBar x:Name="SaveProgressBar" Minimum="0" Maximum="100" Height="6" BorderThickness="0" Foreground="{DynamicResource Accent}" Background="{DynamicResource Line}" VerticalAlignment="Center" AutomationProperties.Name="Saving the recording"/></DockPanel></StackPanel><StackPanel Grid.Column="1"><TextBlock x:Name="StatusBadge" Foreground="{DynamicResource Subtle}" FontSize="11" HorizontalAlignment="Right"/><TextBlock x:Name="Diagnostics" Visibility="Collapsed"/></StackPanel></Grid>
   </Grid>
   <!-- Mode tools (Pink: background picker and effect icons; Emo: its curated choices) under the title-bar mode buttons. -->
   <ContentControl x:Name="ModeToolsHost" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,14,0" Focusable="False"/>

@@ -1,3 +1,16 @@
+# FRAME 1.2.0 · Advanced capture (Quick capture) · 5 December 2026
+
+- New **Advanced capture** page with Quick capture: **Smart screenshot** (the frame under the pointer), **Entire desktop**, **Drag and capture still** and **Drag and capture video**. Each has its own global shortcut on the page (not set by default; Print Screen can be used on its own), works while FRAME is in the tray and is also in the tray menu. Pictures are saved as PNG, copied to the clipboard and opened in the Windows Snipping Tool.
+- **Drag and capture video** records a dragged rectangle with the sound you hear, at the same time as Shadow Recording if you like, with its own folder and video settings (frame rate, resolution, bitrate, encoder, cursor, mute audio). A right click inside the red frame or Enter saves the recording, Esc discards it.
+- Advanced capture videos are saved quickly in the background with a progress bar that then offers to open the video, keep the sound at the level programs play even when the Windows volume is low, and an almost completely black recording (protected video) is explained.
+- Folders and shortcuts from the former FRAME Advanced Capture app are taken over once on first start.
+- The Library is now called **Shadow library** (unchanged otherwise).
+- Settings: the replay disk budget is now an optional limit (off by default), Replay duration is set on the Capture page only, and Help and feedback is the last section.
+- Feedback and crash reports go to GitHub: **Report a problem**, **Send feedback** and **Copy report** in Settings › Help and feedback, and an optional **Upload crash report** on the "FRAME closed unexpectedly" card open a prefilled issue form; nothing is sent until you press Submit on GitHub.
+- The Settings entry in the navigation is a slowly turning gear icon.
+- Tooltips stay while the pointer is on the control, and a checkbox only reacts over its own text.
+- The obsidian stone moves smoothly (updated every frame), keeps its size when it lights up or is clicked, fades its light in and out, and no longer shows a tooltip.
+
 # FRAME 1.1.0 · sand, in-window exit note and "What's new" in updates · 27 November 2026
 
 - The "FRAME closed unexpectedly" note is now a dismissible card at the top right inside the FRAME window (same style as the save notifications; it never appears outside the window) with Export diagnostics / Dismiss, instead of a box in the Capture page.
@@ -10,7 +23,6 @@
 
 # FRAME 1.0.0 · first stable GitHub release · 28 October 2026
 
-- Repository maintenance after release: personal agent files were removed from all published branch/tag history, with local copies retained. App/release bytes are unchanged; see `HISTORY_CLEANUP.md` for verification and the GitHub cache limitation.
 
 - Promoted to 1.0.0 at the user's request, with stable app/installer version metadata and release naming.
 - Windows setup prepares FFmpeg automatically. Existing settings, recordings and startup preferences are preserved.
@@ -22,12 +34,12 @@
 - Setup automatically downloads and verifies FFmpeg 8.1.2 recording tools into FRAME's private tools folder. No separate installation after launch; no winget or administrator rights required.
 - Identical verified tools are reused during upgrades. Failed downloads/checks stop before FRAME files change and can be retried. A verified local archive supports offline installation and repairs.
 - Uninstall removes Setup-installed recording tools while preserving settings, recordings and other FFmpeg installations. Publisher license/build information is retained.
-- Updated setup documentation and README; README describes FRAME only. See `FRAME_068_VALIDATION.md` for evidence and limits.
+- Updated setup documentation and README; README describes FRAME only.
 
 # FRAME 0.6.7 · GitHub account rename · 28 October 2026 (not packaged as an installer)
 
 - Update checks, release download validation and release publishing now use `valbergProd/Frame`, following the owner's GitHub username change. Operational links and the local Git origin were updated.
-- New self-contained build; recording, settings and installer behavior are unchanged. See `FRAME_067_VALIDATION.md` for verification.
+- New self-contained build; recording, settings and installer behavior are unchanged.
 
 # FRAME 0.6.6 · GitHub source and in-app updates · 28 October 2026 (not packaged as an installer)
 
@@ -40,7 +52,7 @@
 
 - Fixed an audible-risk peak transient at replay joins: independently encoded AAC at the clip's start could overshoot even with continuous timestamps. Moving replays now keep the original continuous AAC packets alongside the copied video body. Still-tail audio is encoded once from the joined original stream when padding is needed.
 - Exact trim/share exports preserve video timestamp precision, avoiding an extra rounding offset relative to audio. Recording gain, mixing, devices and capture quality are unchanged.
-- Added isolated diagnostics with raw PCM and independent AAC controls, deterministic recorded-source fixtures, and short/long manual recording, pause and trim synchronization measurements. See `FRAME_065_VALIDATION.md` for evidence and limits.
+- Added isolated diagnostics with raw PCM and independent AAC controls, deterministic recorded-source fixtures, and short/long manual recording, pause and trim synchronization measurements.
 - Windows reboot/lifecycle qualification remains deferred at the user's request.
 
 # FRAME 0.6.4 · reliable Stop on still screens and bounded exit · 28 October 2026 (not packaged as an installer)
@@ -249,12 +261,12 @@ Interface
 - Fix: Shadow Recording no longer stops with "Audio output stalled for more than one second" / "Audio device interrupted". Cause: FFmpeg stops reading the audio input while the screen is still (no video frames), the audio writer blocked and FRAME declared an audio failure when the screen changed again. Audio is now produced on the wall clock without waiting for FFmpeg and spooled (max 30 s of real audio, the rest timed silence), so A/V timing stays exact.
 - Lost or unavailable audio devices no longer stop recording: video continues, the source is replaced by silence and reconnected automatically (also after the Windows default device changes). Notes: "Audio interrupted · Recording continues without audio" and "Audio restored"; status line and tray say so.
 - Fix: replays spanning a still period longer than ~10 s with audio no longer lose the picture after the still (muxer waits for the audio). FFmpeg's "Guessed Channel Layout" warning removed.
-- Desktop audio is on by default for new installations (microphone stays off; saved choices are kept). Details: [audio report](FRAME_054_AUDIO_VALIDATION.md).
+- Desktop audio is on by default for new installations (microphone stays off; saved choices are kept).
 
 # Project separation · 13 October 2026 (FRAME source 0.5.4, not packaged)
 
 - FRAME Advanced Capture is now an independent product in its own repository (`C:\dev\AdvancedCapture`, version 0.2.1: own solution, engine copy, tests, build/validate/package scripts and documentation). It was built, tested (incl. a real recording) and verified before anything was removed here.
-- This repository builds only FRAME: `Frame.Advanced` and `Frame.Advanced.Core` removed from `Frame.sln` and `src/`; Advanced tests moved; `Publish.ps1` publishes only FRAME.exe; `Run-Advanced.ps1` removed. FRAME's behavior and recording pipeline are unchanged. Rollback snapshot: `work/rollback/20261013-premigration-0.5.4/`. Details: [separation report](FRAME_SEPARATION_VALIDATION.md).
+- This repository builds only FRAME: `Frame.Advanced` and `Frame.Advanced.Core` removed from `Frame.sln` and `src/`; Advanced tests moved; `Publish.ps1` publishes only FRAME.exe; `Run-Advanced.ps1` removed. FRAME's behavior and recording pipeline are unchanged. Rollback snapshot: `work/rollback/20261013-premigration-0.5.4/`.
 
 # FRAME 0.5.4 Beta · 13 October 2026 (not packaged)
 
@@ -262,14 +274,14 @@ Interface
 - Minimize FRAME when a game starts (Settings → General → Games, default on): event-driven via the existing foreground WinEvent hook; known game executables or Direct3D exclusive fullscreen only (browsers and video players never count); once per game process, never while an editor or dialog is open; capture, hotkeys and tray keep running.
 - Fix: the Library ••• menu was empty (light text on WPF's light default menu). Menus are now themed; actions Play clip, Show in folder, Copy file path, Rename, Copy file, Delete clip (confirmation, Recycle Bin, locked files reported).
 - Fix: trim editor Save clip did nothing while Shadow Recording ran (re-encoding was silently refused). It now saves in a low-impact mode during capture (CPU x264, Idle priority, two threads) into `<capture folder>\Trimmed Clips\`, with progress, a note and Library refresh; failures are shown and logged.
-- Save to… uses the native Save As dialog (files visible, editable name) and remembers the last folder across restarts, separately from Save clip. Library lists Trimmed Clips. Details: [0.5.4 report](FRAME_054_VALIDATION.md).
+- Save to… uses the native Save As dialog (files visible, editable name) and remembers the last folder across restarts, separately from Save clip. Library lists Trimmed Clips.
 
 # FRAME 0.5.3 Beta · 13 October 2026
 
 - Shadow Recording keeps running on an unchanged screen and now also *starts* on one: encoders run without frame delay (NVENC -delay 0 -zerolatency, x264 zerolatency, QSV async_depth 1, AMF lowlatency when accepted) and a single source uses output-side constant frame rate instead of the fps filter, which held the newest frame back.
 - Saves end at the moment of the request: FRAME waits up to 1.5 s for the current segment, otherwise adds the still tail (open segment + a fresh frame of the unchanged source, held to the request time; audio padded). Verified with real Windows capture: final still image included, 8 s window exact.
 - Unexpected stops are classified (disk, encoder, source, audio, start, engine), restarted once automatically when sensible (max 3 per hour), and reported with a top-right note, an orange tray badge and an in-app explanation with Restart / Copy details / Technical details; persisted across restarts as "last session".
-- "Shadow Recording active" note after a confirmed start (including automatic start after sign-in); all tray balloon pop-ups removed. Details: [0.5.3 report](FRAME_053_VALIDATION.md).
+- "Shadow Recording active" note after a confirmed start (including automatic start after sign-in); all tray balloon pop-ups removed.
 
 # FRAME 0.5.2 Beta · 13 October 2026
 
@@ -278,31 +290,31 @@ Interface
 
 # FRAME 0.5.1 Beta · 13 October 2026
 
-- First packaged beta: self-contained win-x64 single-file `FRAME.exe` and `FRAME-Advanced.exe` (no .NET install needed), README, testing guide and license notices. FFmpeg is not bundled; FRAME also finds a WinGet-installed FFmpeg and `toolsfmpeg.exe`.
-- Local diagnostics log now records start-up, engine detection, export/trim failures and unexpected errors (no telemetry). Details: [beta report](FRAME_051_BETA_VALIDATION.md).
+- First packaged beta: self-contained win-x64 single-file `FRAME.exe` and `FRAME-Advanced.exe` (no .NET install needed), README, testing guide and license notices. FFmpeg is not bundled; FRAME also finds a WinGet-installed FFmpeg and `tools\ffmpeg.exe`.
+- Local diagnostics log now records start-up, engine detection, export/trim failures and unexpected errors (no telemetry).
 
 # FRAME 0.5.1 · 12 October 2026
 
 - Capture-folder browsing shows files; title-bar mark removed; main logo larger and higher; one gold brand icon for exe, taskbar and tray (turquoise retired).
 - Clearer, state-driven recording pulse; idle history sentence removed; circular "Display settings" toggle.
 - Subtle "Clip saved" toast (actual length) or "Clip not saved" after shadow saves: top-right of the active display, click-through, no focus, excluded from capture, ~2.5 s; toggle in General.
-- Settings reorganized: Hotkeys, Recording, Storage, General, collapsed Advanced settings (FFmpeg, encoder, diagnostics). Details: [0.5.1 report](FRAME_051_VALIDATION.md).
+- Settings reorganized: Hotkeys, Recording, Storage, General, collapsed Advanced settings (FFmpeg, encoder, diagnostics).
 
 # FRAME 0.5.0 · 12 October 2026
 
 - Phase 3: Library cards with resolution/duration, sorting, Trim/Share/menu actions and clearer empty/missing states.
 - New clip editor: preview, thumbnail timeline, precise handles and time fields, frame stepping, selection playback/loop, Save clip / Save to… and direct Share of the selection.
-- Trimmed exports always re-encode for exact, verified boundaries; lazy, cached, cancellable timeline thumbnails; editor releases everything on close. Details: [0.5.0 report](FRAME_050_VALIDATION.md).
+- Trimmed exports always re-encode for exact, verified boundaries; lazy, cached, cancellable timeline thumbnails; editor releases everything on close.
 
 # FRAME 0.4.0 · 12 October 2026
 
 - Phase 2 Smart Sharing: Library Share modal with YouTube/Shorts/TikTok/Discord/Custom presets, Original/Crop/Fit/Blur framing with preview, verified local export with progress and cancel, upload-page/Explorer/clipboard shortcuts.
-- No accounts or direct upload (dropped by user decision). Details: [0.4.0 report](FRAME_040_VALIDATION.md).
+- No accounts or direct upload (dropped by user decision).
 
 # FRAME 0.3.6 · 12 October 2026
 
 - Phase 1 GUI refinement: edge-free breathing glow halo, organic noise-driven glow/sand/dune motion, tooltip fade and clearer Region/window wording.
-- Hidden-window suspension unchanged and now covered by tick-count checks. Details: [0.3.6 report](FRAME_036_VALIDATION.md).
+- Hidden-window suspension unchanged and now covered by tick-count checks.
 
 # FRAME 0.3.5 · 12 October 2026
 
@@ -323,7 +335,7 @@ Interface
 
 - Spread active recording glow outward; add optional slow pulse and lightweight sand drift with visibility/focus/capture suspension.
 - Show Loading immediately during engine probing, then reveal the remaining label rapidly; stop on completion/readiness and show an honest failure state.
-- Preserve static motion preference and Advanced behavior. Verification and limits: [0.3.2 report](FRAME_032_VALIDATION.md).
+- Preserve static motion preference and Advanced behavior.
 # FRAME 0.3.1 · 12 October 2026
 
 - Move capture-folder selection from Settings to a subtle home button with immediate persistence, write probe and rollback; lock it during capture.
@@ -332,7 +344,7 @@ Interface
 - Rename Window to Choose window / game; explain window versus fixed-region video capture in tooltips. Both remain pending user review.
 - Remove FRAME screenshot capture, tray action, default/legacy hotkey and dispatch. Old PNGs open in the Windows viewer; Advanced screenshots remain unchanged.
 - Add isolated diagnostic mutex for non-capturing render/dialog tests. Running production instance remains untouched.
-- Verification: complete isolated solution build 0 warnings/errors; 100 Core tests, 29 native checks and four WPF hotkey-dialog checks pass. Dark/light/minimum/active presentation reviewed. Standard output was locked by the running app; fresh copy is builds/FRAME-0.3.1/FRAME.exe. [Details](FRAME_031_VALIDATION.md).
+- Verification: complete isolated solution build 0 warnings/errors; 100 Core tests, 29 native checks and four WPF hotkey-dialog checks pass. Dark/light/minimum/active presentation reviewed. Standard output was locked by the running app; fresh copy is builds/FRAME-0.3.1/FRAME.exe.
 
 # FRAME 0.3.0 / FRAME Advanced 0.2.0 · 12 October 2026
 
@@ -343,7 +355,7 @@ Interface
 - Persist ReduceMotion in each app (static default). Optional three-pixel/1 Hz drift stops on hide, minimize, deactivation, capture/monitoring and shutdown, with single lifetime subscriptions.
 - Final input audit: picking up the minimum knob just left of twelve o'clock no longer jumps to maximum; Escape restores the committed value. Unchanged history ticks avoid unnecessary dial redraws; theme changes explicitly refresh it. Two native regressions added.
 - Fix native-render findings: light-mode root background/contrast, primary text size inheritance and minimum-window spacing. Add isolated main interaction diagnostics, Advanced native render/idle assertions and two game-routing media checks.
-- Verification executed: baseline75/75; final Build.ps1 **0 warnings/0 errors, 99 passed/0 failed**; **23** native main checks; **4** WPF hotkey-dialog checks; **9** synthetic-media checks. Both apps dark/light/minimum renders; FRAME150% rasterization and Library render. No physical audio/user captures tested. Real global hotkeys, live game/Advanced capture, mixed DPI/Snap and gameplay FPS remain unqualified. Full evidence/limitations: [Desert Drift validation](DESERT_DRIFT_VALIDATION.md).
+- Verification executed: baseline75/75; final Build.ps1 **0 warnings/0 errors, 99 passed/0 failed**; **23** native main checks; **4** WPF hotkey-dialog checks; **9** synthetic-media checks. Both apps dark/light/minimum renders; FRAME150% rasterization and Library render. No physical audio/user captures tested. Real global hotkeys, live game/Advanced capture, mixed DPI/Snap and gameplay FPS remain unqualified.
 - Source versions advanced; no existing releases/dist overwritten or new runtime package published. Fresh binaries are under each app's bin/Release/net8.0-windows directory.
 
 # 0.2.4 · 11 October 2026 (built; 66/66 Core tests passed before the preview/stills work; not rendered or hand-tested)

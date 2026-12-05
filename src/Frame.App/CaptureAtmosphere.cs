@@ -567,7 +567,7 @@ sealed class CaptureAtmosphere : IDisposable
         var now = e is System.Windows.Media.RenderingEventArgs r ? r.RenderingTime : TimeSpan.Zero;
         if (restart) { restart = false; last = lastFull = now; Step(0); StepFull(0); return; }
         double full = (now - lastFull).TotalSeconds;
-        if (full > 1d / 240) { lastFull = now; StepFull(Math.Min(full, MaxStep)); } // full-rate clients: every composition frame
+        if (full > 1d / 500) { lastFull = now; StepFull(Math.Min(full, MaxStep)); } // full-rate clients: every composition frame
         double dt = (now - last).TotalSeconds;
         if (dt < MinStep) return; // repeated callbacks in one frame, or the frame in between: about 30 updates/s
         last = now; Step(Math.Min(dt, MaxStep));

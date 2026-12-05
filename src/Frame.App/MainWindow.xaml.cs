@@ -49,7 +49,7 @@ public partial class MainWindow : Window
         };
         IsVisibleChanged += (_, _) => UpdateLoadingText();
         Closed += (_, _) => loadingTimer.Stop();
-        DesertBackdrop.Background = DesertAppearance.Background(); atmosphere = new(this, SandDrift, DuneFlow, ShadowButton, RecordButton);
+        DesertBackdrop.Background = DesertAppearance.Background(); atmosphere = new(this, SandDrift, DuneFlow, ShadowButton, RecordButton); InitGearSpin();
         if (!args.Contains("--no-waves")) atmosphere.Waves = new DesertWaves(DesertBackdrop, ((ImageBrush)DesertBackdrop.Background).ImageSource); // --no-waves: diagnostics (cost comparison)
         atmosphere.VisibilityUpdated += UpdateLoadingText;
         HistorySlider.Committed += CommitHistory;
@@ -71,6 +71,7 @@ public partial class MainWindow : Window
             Message.Text = "Settings could not be read: " + e.Message + (kept.Length > 0 ? " A copy was kept; defaults are used." : "");
             DiagnosticLog.Error("settings", "Settings could not be read; defaults are used" + (kept.Length > 0 ? ", the file was kept as " + Path.GetFileName(kept) : ""), e);
         }
+        ImportQuickCaptureSettings(di >= 0 ? (Array.IndexOf(args, "--quick-import") is var qi and >= 0 ? args[qi + 1] : null) : QuickCaptureImport.AdvancedSettingsPath);
         engine = new(Path.Combine(data, "Recovery")) { ObserveReplayGame = gameTracker.Observe }; engine.FaultRaised += f => Dispatcher.InvokeAsync(() => OnFault(f)); LoadRecordingStatus(); engine.Notice += s => Dispatcher.InvokeAsync(() => Notify(s)); engine.Changed += () => Dispatcher.InvokeAsync(UpdateState); SetupAudioStatus();
         SourceInitialized += (_, _) => { Native.Decorate(this); source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle); source.AddHook(WndProc); };
         Loaded += OnLoaded; Closing += OnClosing;
@@ -107,7 +108,8 @@ public partial class MainWindow : Window
             int uiTest = Array.IndexOf(args, "--ui-test");
             if (uiTest >= 0) await ValidateDesertUi(args[uiTest + 1]);
             if (args.Contains("--minimum")) { Width = MinWidth; Height = MinHeight; }
-            if (args.Contains("--render-library")) { ShowPage(LibraryPage, "Library", ""); await RefreshLibrary(); await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); }
+            if (args.Contains("--render-quick")) { if (args.Contains("--render-quick-expanded")) { openSettingsSections ??= []; openSettingsSections.Add("Video settings"); Height = 1400; Width = 1280; } BuildQuickPage(); ShowPage(QuickPage, "Advanced capture", ""); await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); if (args.Contains("--render-quick-expanded")) { await Task.Delay(800); UpdateLayout(); } } // Quick capture page
+            if (args.Contains("--render-library")) { ShowPage(LibraryPage, "Shadow library", ""); await RefreshLibrary(); await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); }
             if (args.Contains("--render-states")) // diagnostic: every Shadow label state; stone position measured per state
             {
                 var states = new (string Name, string Title, string Loading, bool Active)[] {
@@ -140,7 +142,8 @@ public partial class MainWindow : Window
                 foreach (var section in SettingsPage.Children.OfType<Expander>()) section.IsExpanded = expand && section.Header is "Recording" or "General";
                 ShowPage(SettingsPage, "Tuned to you.", "PREFERENCES"); UpdateLayout();
                 FrameworkElement heading = expand ? SettingsPage.Children.OfType<Expander>().First(x => x.Header as string == "Recording") : SettingsPage.Children.OfType<TextBlock>().First(t => t.Text == (args.Contains("--render-storage") ? "Storage" : "Hotkeys"));
-                PageScroll.ScrollToVerticalOffset(heading.TransformToAncestor(SettingsPage).Transform(new Point()).Y);
+                if (!args.Contains("--render-settings-top")) PageScroll.ScrollToVerticalOffset(heading.TransformToAncestor(SettingsPage).Transform(new Point()).Y);
+                if (args.Contains("--render-settings-bottom")) { UpdateLayout(); PageScroll.ScrollToBottom(); }
                 if (expand) await Task.Delay(300); // QuietExpander body fade-in (0.16 s)
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             }
@@ -246,6 +249,41 @@ public partial class MainWindow : Window
             try { await LiveLengthTest(args[lengthTest + 1]); }
             catch (Exception error) { await File.WriteAllTextAsync(args[lengthTest + 1] + ".error.txt", error.ToString()); }
             await Quit(); return;
+        }
+        int quickTest = Array.IndexOf(args, "--quick-capture-test");
+        if (quickTest >= 0 && args.Contains("--data"))
+        {
+            try { await QuickCaptureTest(args[quickTest + 1]); }
+            catch (Exception error) { await File.WriteAllTextAsync(args[quickTest + 1] + ".error.txt", error.ToString()); }
+            await Quit(); return;
+        }
+        int stoneSize = Array.IndexOf(args, "--stone-size-test");
+        if (stoneSize >= 0 && args.Contains("--data"))
+        {
+            try { await StoneSizeTest(args[stoneSize + 1]); }
+            catch (Exception error) { await File.WriteAllTextAsync(args[stoneSize + 1] + ".error.txt", error.ToString()); }
+            if (!quitting && !quitRequested) await Quit(); return;
+        }
+        int stoneTest = Array.IndexOf(args, "--stone-test");
+        if (stoneTest >= 0 && args.Contains("--data"))
+        {
+            try { await StoneTest(args[stoneTest + 1]); }
+            catch (Exception error) { await File.WriteAllTextAsync(args[stoneTest + 1] + ".error.txt", error.ToString()); }
+            if (!quitting && !quitRequested) await Quit(); return;
+        }
+        int gearTest = Array.IndexOf(args, "--gear-test");
+        if (gearTest >= 0 && args.Contains("--data"))
+        {
+            try { await GearTest(args[gearTest + 1]); }
+            catch (Exception error) { await File.WriteAllTextAsync(args[gearTest + 1] + ".error.txt", error.ToString()); }
+            if (!quitting && !quitRequested) await Quit(); return;
+        }
+        int videoTest = Array.IndexOf(args, "--advanced-video-test");
+        if (videoTest >= 0 && args.Contains("--data"))
+        {
+            try { await AdvancedVideoTest(args[videoTest + 1]); }
+            catch (Exception error) { await File.WriteAllTextAsync(args[videoTest + 1] + ".error.txt", error.ToString()); }
+            if (!quitting && !quitRequested) await Quit(); return;
         }
         int openTest = Array.IndexOf(args, "--open-hotkey-test");
         if (openTest >= 0 && args.Contains("--data"))
@@ -637,7 +675,7 @@ public partial class MainWindow : Window
 
         int streams = settings.Combined || testSource.Length > 0 ? 1 : Math.Max(1, selected.Count);
         double estimatedMb = settings.ReplaySeconds * (settings.BitrateMbps + (settings.DesktopAudio || settings.Microphone ? .192 : 0)) * streams / 8d;
-        string budgetNote = estimatedMb > settings.ReplayBudgetMb ? " Disk budget may shorten history; increase it in Settings." : "";
+        string budgetNote = settings.ReplayBudgetEnabled && estimatedMb > settings.ReplayBudgetMb ? " Disk budget may shorten history; increase it in Settings." : "";
         // Capture-page note (0.5.5): only what needs attention (a gap in the history, interrupted audio, a disk budget that may
         // shorten it). The live "00:01 available / 10 min" counter is gone: it appeared when recording started and pushed the
         // page down. The line keeps its reserved two-line height (Hidden, never Collapsed), so starting, stopping, saving,
@@ -668,6 +706,7 @@ public partial class MainWindow : Window
         menu.Items.Add("Open FRAME", null, (_, _) => Restore()); menu.Items.Add("Start / stop manual recording", null, async (_, _) => await Act(ToggleRecord));
         menu.Items.Add("Pause / resume", null, async (_, _) => await Act(engine.PauseResume)); menu.Items.Add("Save shadow recording", null, async (_, _) => await RequestSaveReplay());
         menu.Items.Add("Start / stop shadow recording", null, async (_, _) => await RequestShadowToggle());
+        menu.Items.Add(new F.ToolStripSeparator()); foreach (var quick in QuickCaptureHotkeys.Implemented) { string which = quick; menu.Items.Add(QuickCaptureHotkeys.Title(which), null, async (_, _) => await RunQuick(which)).Tag = which; } menu.Items.Add(new F.ToolStripSeparator());
         menu.Items.Add("Open captures", null, (_, _) => OpenFolder(settings.OutputDirectory)); menu.Items.Add("Quit FRAME", null, async (_, _) => await Quit());
         tray.ContextMenuStrip = menu; tray.DoubleClick += (_, _) => Restore();
     }
@@ -728,7 +767,7 @@ public partial class MainWindow : Window
     void RegisterKeys()
     {
         var handle = new WindowInteropHelper(this).Handle; foreach (int id in hotkeys.Keys) Native.UnregisterHotKey(handle, id); hotkeys.Clear(); int i = 1; var failed = new List<string>();
-        foreach (var key in settings.Hotkeys) { if (key.Key == 0) { i++; continue; } /* not set */ if (Native.RegisterHotKey(handle, i, key.Modifiers | 0x4000, key.Key)) hotkeys[i] = key.Action; else failed.Add(key.Action + " (Windows " + System.Runtime.InteropServices.Marshal.GetLastWin32Error() + ")"); i++; }
+        foreach (var key in settings.Hotkeys) { if (key.Key == 0 || (QuickCaptureHotkeys.IsQuick(key.Action) && !QuickCaptureHotkeys.Implemented.Contains(key.Action))) { i++; continue; } /* not set, or a Quick capture function this build does not have yet */ if (Native.RegisterHotKey(handle, i, key.Modifiers | 0x4000, key.Key)) hotkeys[i] = key.Action; else failed.Add(key.Action + " (Windows " + System.Runtime.InteropServices.Marshal.GetLastWin32Error() + ")"); i++; }
         hotkeyIssue = failed.Count > 0 ? "Hotkeys unavailable: " + string.Join(", ", failed) + ". Windows may have reserved or restricted these combinations." : "";
         if (hotkeyIssue.Length > 0) { Notify(hotkeyIssue); DiagnosticLog.Warning("hotkeys", hotkeyIssue); }
     }
@@ -738,6 +777,7 @@ public partial class MainWindow : Window
         if (msg == 0x0312 && !hotkeyCaptureActive && hotkeys.TryGetValue((int)wp, out var action) && hotkeyGate.Accept(action, Environment.TickCount64))
         {
             handled = true;
+            if (QuickCaptureHotkeys.IsQuick(action)) { Dispatcher.InvokeAsync(async () => { if (!hotkeyCaptureActive) await RunQuick(action); }); return 0; } // Quick capture: own gate, works while FRAME is hidden in the tray
             if (action == "Replay") { Dispatcher.InvokeAsync(async () => { if (!hotkeyCaptureActive) await RequestSaveReplay(); }); return 0; }
             // Open FRAME: never queued behind a running command (Act), so it works during a save, a start or a stop.
             if (action == "Open") { Dispatcher.InvokeAsync(() => { if (!hotkeyCaptureActive) BringToFront(); }); return 0; }
@@ -773,6 +813,7 @@ public partial class MainWindow : Window
             await actions.WaitAsync();
             if (quitting) return;
             UpdateState();
+            await AdvancedVideoShutdown(); // Advanced capture: a running recording is finalized and saved, its engine instance released
             await engine.DisposeAsync();
         }
         try
@@ -782,7 +823,7 @@ public partial class MainWindow : Window
         }
         catch (Exception e)
         {
-            engine.PreserveRecovery(); Backend.AbortAll();
+            engine.PreserveRecovery(); videoEngine?.PreserveRecovery(); foreach (var retired in retiredEngines.ToArray()) retired.PreserveRecovery(); Backend.AbortAll();
             fault = new RecordingFault(DateTimeOffset.Now, FaultKind.Engine, "Capture needs recovery",
                 "FRAME closed before capture could be finalized. Recovery files were retained.",
                 "Open Settings › Storage › Recovery files to recover the unfinished recording.", e.ToString(), engine.Replay);
@@ -822,21 +863,23 @@ public partial class MainWindow : Window
         currentPage = page; bool layoutCapture = page == HomePage && activeLayout != null;
         CaptureHost.Visibility = layoutCapture ? Visibility.Visible : Visibility.Collapsed; PageScroll.Visibility = layoutCapture ? Visibility.Collapsed : Visibility.Visible;
         SceneScrim.Opacity = page == HomePage ? 0 : 1; activeScene?.PageChanged(page == HomePage);
-        foreach (var (view, button) in new[] { (HomePage, CaptureNav), (LibraryPage, LibraryNav), (SettingsPage, SettingsNav) })
+        foreach (var (view, button) in new[] { (HomePage, CaptureNav), (QuickPage, QuickNav), (LibraryPage, LibraryNav), (SettingsPage, SettingsNav) })
         {
             bool active = view == page; view.Visibility = active && !(view == HomePage && layoutCapture) ? Visibility.Visible : Visibility.Collapsed;
             button.Tag = active ? "Selected" : null;
             System.Windows.Automation.AutomationProperties.SetItemStatus(button, active ? "Current page" : "");
         }
-        PageHeading.Visibility = page == HomePage ? Visibility.Collapsed : Visibility.Visible; PageTitle.Text = page == LibraryPage ? "Library" : page == SettingsPage ? "Settings" : ""; PageKicker.Text = ""; PageScroll.ScrollToTop();
+        PageHeading.Visibility = page == HomePage ? Visibility.Collapsed : Visibility.Visible; PageTitle.Text = page == LibraryPage ? "Shadow library" : page == SettingsPage ? "Settings" : page == QuickPage ? "Advanced capture" : ""; PageKicker.Text = ""; PageScroll.ScrollToTop();
         // Capture keeps the -32 scroll margin (room for its glow). Pages with a heading start the scroll area at the heading row,
         // and end above the status row, so scrolled content never runs under the title, the Apply button or the status line;
         // the content's start position is unchanged.
         bool headed = page != HomePage; PageScroll.Margin = headed ? new Thickness(-32, 0, -32, 0) : new Thickness(-32); PageContent.Margin = headed ? new Thickness(32, 0, 32, 32) : new Thickness(32);
         UpdateApplyState(); // the heading's Apply button belongs to Settings only
         if (page != LibraryPage) StopPreviews(); // previews are made only while Library is shown (LibraryView)
+        GearChanged(); // the gear turns while Settings is shown
     }
     void HomeClick(object sender, RoutedEventArgs e) => ShowPage(HomePage, "Capture", "");
+    void QuickClick(object sender, RoutedEventArgs e) { BuildQuickPage(); ShowPage(QuickPage, "Advanced capture", ""); }
     async void LibraryClick(object sender, RoutedEventArgs e) { ShowPage(LibraryPage, "Your moments, collected.", "CAPTURE LIBRARY"); await RefreshLibrary(); }
     void SettingsClick(object sender, RoutedEventArgs e) { BuildSettings(); ShowPage(SettingsPage, "Tuned to you.", "PREFERENCES"); }
     static Button ActionButton(string title, Action action)
@@ -853,6 +896,9 @@ public partial class MainWindow : Window
             "Crop for social" => "Make a copy formatted for a social platform (vertical, square, crop, fit or blur); nothing is uploaded",
             "Trim" => "Cut out the best moment",
             "Rename" => "Save a new capture file name",
+            "Report a problem" => "Open a new problem report on FRAME's GitHub page (nothing is sent until you press Submit there)",
+            "Copy report" => "Copy a short, redacted system report as text (nothing is sent); paste it into the GitHub issue",
+            "Send feedback" => "Open a feedback form on FRAME's GitHub page (nothing is sent until you press Submit there)",
             _ => "Set replay duration to " + title
         });
         b.Click += (_, _) => action(); return b;

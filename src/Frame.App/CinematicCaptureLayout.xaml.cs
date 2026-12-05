@@ -42,7 +42,11 @@ partial class CinematicCaptureLayout : ICaptureLayout, IDecorativeClient
     public CinematicStone Stone => stone;
     public CinematicLight Light => light;
     public bool WantsFrames => IsVisible;
-    public bool FullRate => false;
+    // The stone and its light are updated for EVERY displayed frame (the clock calls full-rate clients once per distinct composition frame: 60/s on a 60 Hz display, 170/s on a 170 Hz one). Limiters
+    // (an accumulator at ~60/s, and a frame-skipping beat) produced uneven intervals (13 and 30 ms) that looked jerky; every frame is the smoothest and, by the user's decision (2026-11-28), the
+    // extra CPU while FRAME is visible does not matter. Only while the clock
+    // runs, i.e. while FRAME is on screen: nothing changes for the tray, minimized, locked or Dark/Light (which have no clock).
+    public bool FullRate => true;
 
     internal CinematicCaptureLayout(ModeContext context)
     {
@@ -222,7 +226,7 @@ partial class CinematicCaptureLayout : ICaptureLayout, IDecorativeClient
         try
         {
             last = v;
-            TitleText.Text = v.ShadowTitle; stone.IsEnabled = v.ShadowEnabled; stone.ToolTip = v.ShadowTooltip.Length > 0 ? v.ShadowTooltip : null;
+            TitleText.Text = v.ShadowTitle; stone.IsEnabled = v.ShadowEnabled; stone.ToolTip = null; /* no tooltip on the obsidian stone */
             TitleText.Cursor = v.ShadowEnabled ? System.Windows.Input.Cursors.Hand : null;
             if (light.Active != v.ShadowActive) { light.Active = v.ShadowActive; if (!clocked) { light.Snap(context.Atmosphere.ReducedMotion); ApplyLight(); } }
 

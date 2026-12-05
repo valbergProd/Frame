@@ -20,12 +20,23 @@ public static class Screenshot
         using var stream = new MemoryStream(); bitmap.Save(stream, D.Imaging.ImageFormat.Png); stream.Position = 0;
         var source = new BitmapImage(); source.BeginInit(); source.CacheOption = BitmapCacheOption.OnLoad; source.StreamSource = stream; source.EndInit(); source.Freeze(); return source;
     }
-    public static string Save(Box bounds, string directory)
+    /// <summary>Quick capture (from FRAME Advanced Capture 0.2.1): shows the selection overlay at once; <paramref name="late"/> (the slow accessibility lookup) is added when ready. Null when cancelled.</summary>
+    public static Box? Select(Task<Candidate[]>? late = null)
+    {
+        using var overlay = new SelectionOverlay([]);
+        overlay.Shown += async (_, _) =>
+        {
+            if (late == null) return;
+            try { var found = await late.WaitAsync(TimeSpan.FromSeconds(3)); if (!overlay.IsDisposed) overlay.SetAccessible(found); } catch (Exception e) when (e is TimeoutException or AggregateException or InvalidOperationException) { }
+        };
+        return overlay.ShowDialog() == System.Windows.Forms.DialogResult.OK ? overlay.Selection : null;
+    }
+    public static string Save(Box bounds, string directory, bool clipboard = true)
     {
         using var bmp = Grab(bounds); string path = Files.Reserve(directory, "Screenshot", "png");
         try { using var stream = File.Open(path, FileMode.Truncate); bmp.Save(stream, D.Imaging.ImageFormat.Png); stream.Flush(true); }
         catch { File.Delete(path); throw; }
-        System.Windows.Clipboard.SetImage(Source(bmp)); return path;
+        if (clipboard) System.Windows.Clipboard.SetImage(Source(bmp)); return path;
     }
 }
 

@@ -54,8 +54,9 @@ static class CinematicArt
     {
         if (built) return; built = true;
         var clock = Stopwatch.StartNew();
-        var onImage = Load("obsidian-on.png"); var offImage = Load("obsidian-off.png"); on = onImage; off = offImage;
-        var pOn = Pixels(onImage, out int w, out int h); var pOff = Pixels(offImage, out int w2, out int h2);
+        var offImage = Load("obsidian-off.png"); var pOff = Pixels(offImage, out int w2, out int h2);
+        BitmapSource onImage = AlignOn(Load("obsidian-on.png"), pOff, w2, h2); off = offImage; on = onImage; // the ON picture is drawn about 3 % smaller and 1 % higher than the OFF one: matched to OFF (2026-11-28)
+        var pOn = Pixels(onImage, out int w, out int h);
         var fOn = Fissures(pOn, warm: false); var fOff = Fissures(pOff, warm: true);
         emberOn = Ember(pOn, fOn, w, h); emberOff = Ember(pOff, fOff, w2, h2);
         softOn = new TransformedBitmap(emberOn, new ScaleTransform(.125, .125)); softOn.Freeze(); softOff = new TransformedBitmap(emberOff, new ScaleTransform(.125, .125)); softOff.Freeze();
@@ -67,6 +68,32 @@ static class CinematicArt
         silhouette = BitmapSource.Create(n, n, 96, 96, PixelFormats.Pbgra32, null, union, n * 4); silhouette.Freeze();
         (facingOn, lateralOn) = Facing(hOn, n); (facingOff, lateralOff) = Facing(hOff, n);
         Milliseconds = clock.Elapsed.TotalMilliseconds;
+        DiagnosticLog.Write("cinematic-d", "Stone art: " + Alignment);
+    }
+    // The two original pictures (assets/obsidian-on.png and -off.png) do not show the stone at the same size and place: the ON silhouette is about 3 % smaller and its centre about 1 % higher, so the stone
+    // seemed to shrink and to move up when it lit, and the lit art turned about a different centre than the unlit one. The ON picture is scaled and shifted once so that its silhouette (alpha above 50 %)
+    // has the size and centre of the OFF silhouette; every ON layer derived from it (ember, rim, silhouette, facing tables) follows.
+    public static string Alignment { get; private set; } = "";
+    static (double X0, double Y0, double X1, double Y1) AlphaBox(byte[] px, int w, int h)
+    {
+        int x0 = w, y0 = h, x1 = -1, y1 = -1;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > 128) { x0 = Math.Min(x0, x); x1 = Math.Max(x1, x); y0 = Math.Min(y0, y); y1 = Math.Max(y1, y); }
+        return (x0, y0, x1 + 1, y1 + 1);
+    }
+    static BitmapSource AlignOn(BitmapSource on, byte[] offPixels, int w, int h)
+    {
+        var pOn = Pixels(on, out int ow, out int oh); var a = AlphaBox(pOn, ow, oh); var b = AlphaBox(offPixels, w, h);
+        double onW = a.X1 - a.X0, onH = a.Y1 - a.Y0, offW = b.X1 - b.X0, offH = b.Y1 - b.Y0;
+        if (onW < 10 || onH < 10 || offW < 10 || offH < 10) return on;
+        double s = (offW / onW + offH / onH) / 2, cxOn = (a.X0 + a.X1) / 2, cyOn = (a.Y0 + a.Y1) / 2, cxOff = (b.X0 + b.X1) / 2, cyOff = (b.Y0 + b.Y1) / 2;
+        Alignment = $"ON scaled x{s:0.0000}, shifted ({cxOff - cxOn:0.0}, {cyOff - cyOn:0.0}) px of {ow}";
+        var visual = new DrawingVisual(); RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
+        using (var dc = visual.RenderOpen())
+        {
+            dc.PushTransform(new MatrixTransform(new Matrix(s, 0, 0, s, cxOff - cxOn * s, cyOff - cyOn * s)));
+            dc.DrawImage(on, new Rect(0, 0, ow, oh)); dc.Pop();
+        }
+        var aligned = new RenderTargetBitmap(ow, oh, 96, 96, PixelFormats.Pbgra32); aligned.Render(visual); aligned.Freeze(); return aligned;
     }
     static float[] Alpha(byte[] px) { var a = new float[px.Length / 4]; for (int i = 0; i < a.Length; i++) a[i] = px[i * 4 + 3] / 255f; return a; }
     // Fissure mask 0..1. ON: luminance (core and cracks glow). OFF: warm and bright (orange cracks; the silver ring is neutral).
@@ -182,7 +209,7 @@ static class CinematicArt
 // The one light state of Cinematic D: every glow (fissures, rim, halo, spill, ground pool, reflection, bounce on the stone,
 // warm text and slider highlights) is derived from these few numbers, so all layers move together.
 //   Angle     stone rotation, one turn per 40 s (constant speed, both states)
-//   Lit       eased activation: OFF -> ON in ~0.75 s once the engine confirmed Shadow Recording, back in ~0.9 s
+//   Lit       eased activation: OFF -> ON in ~1.3 s once the engine confirmed Shadow Recording, back in ~1.5 s (smootherstep)
 //   Breath    the calm ~2.6 s pulse while active (asymmetric: rises over 42 %, relaxes over 58 %; beats vary slightly), 0 idle
 //   Facing    fissure light pointing at the ground at this angle (CinematicArt tables, ~0.55..1.45, mean 1), Lateral its
 //             lower-right vs lower-left balance: the ground light swells and shifts as bright cracks turn downward
@@ -191,6 +218,7 @@ static class CinematicArt
 sealed class CinematicLight
 {
     public const double TurnSeconds = 40, Beat = 2.6, Idle = .2;
+    public const double UpSeconds = 1.3, DownSeconds = 1.5; // light transition (user 2026-11-28: smoother and a little longer; it was 0.75 s up, 0.9 s down)
     double angle, activation, beat, time;
     public bool Active { get; set; }
     public double Angle => angle;
@@ -218,7 +246,7 @@ sealed class CinematicLight
     {
         Updates++; time += dt;
         angle = (angle + dt * 360 / TurnSeconds) % 360;
-        activation = Math.Clamp(activation + Math.Clamp((Active ? 1 : 0) - activation, -dt / .9, dt / .75), 0, 1);
+        activation = Math.Clamp(activation + Math.Clamp((Active ? 1 : 0) - activation, -dt / DownSeconds, dt / UpSeconds), 0, 1);
         if (activation > 0) beat += dt; else beat = 0; // every activation starts at the relaxed point of the breath
         Compute(false);
     }
@@ -228,7 +256,7 @@ sealed class CinematicLight
     public void Restart() { angle = 0; beat = 0; time = 0; activation = Active ? 1 : 0; Compute(false); }
     void Compute(bool still)
     {
-        double e = activation * activation * (3 - 2 * activation);
+        double e = activation * activation * activation * (activation * (activation * 6 - 15) + 10); // smootherstep: gentle start and end (it was smoothstep)
         double p = still ? .5 : Pulse(beat) * (.92 + .08 * Drift.Noise(beat * .37, 5.2));
         Lit = e; Breath = e * p;
         var (fOn, lOn) = CinematicArt.FacingAt(angle, true); var (fOff, lOff) = CinematicArt.FacingAt(angle, false);
@@ -267,7 +295,7 @@ sealed class CinematicStone : Button
     readonly ScaleTransform press = new();
     readonly Ellipse hit = new() { Fill = Brushes.Transparent };
     double diameter, hover;
-    bool hinted;
+    bool hinted, liftWhileDisabled;
     CinematicLight? light;
     static Image Layer(ImageSource source) { var image = new Image { Source = source, Stretch = Stretch.Fill, IsHitTestVisible = false }; RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality); return image; }
     public double Diameter => diameter;
@@ -290,7 +318,8 @@ sealed class CinematicStone : Button
         stage.RenderTransform = press;
         face.Children.Add(hit); face.Children.Add(stage);
         Content = face;
-        IsEnabledChanged += (_, _) => stage.Opacity = IsEnabled ? 1 : .62;
+        // Disabled while a start/stop is in progress: the stone dims and comes back smoothly (it used to jump), and keeps its hover size (it used to shrink by 2 % when the click disabled it).
+        IsEnabledChanged += (_, _) => { liftWhileDisabled = !IsEnabled && (IsMouseOver || hinted); stage.BeginAnimation(OpacityProperty, new DoubleAnimation(IsEnabled ? 1 : .62, TimeSpan.FromSeconds(.4)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } }); Lift(); };
     }
     // Visible stone diameter (DIP). The art box and the press/hover centre follow it.
     public void SetDiameter(double value)
@@ -308,8 +337,9 @@ sealed class CinematicStone : Button
     protected override void OnIsPressedChanged(DependencyPropertyChangedEventArgs e) { base.OnIsPressedChanged(e); Lift(); }
     void Lift()
     {
-        bool over = IsEnabled && (IsMouseOver || hinted);
-        double to = IsPressed ? .975 : over ? 1.02 : 1;
+        bool over = (IsEnabled || liftWhileDisabled) && (IsMouseOver || hinted); // a click that disables the stone keeps its hover lift until the pointer leaves
+        if (!IsMouseOver && !hinted) liftWhileDisabled = false;
+        double to = IsPressed && IsEnabled ? .975 : over ? 1.02 : 1;
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         var a = new DoubleAnimation(to, TimeSpan.FromSeconds(IsPressed ? .08 : .2)) { EasingFunction = ease };
         press.BeginAnimation(ScaleTransform.ScaleXProperty, a); press.BeginAnimation(ScaleTransform.ScaleYProperty, a);

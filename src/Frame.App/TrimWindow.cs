@@ -291,7 +291,7 @@ public sealed class TrimWindow : Window
 
     // Save clip: automatic destination <capture folder>\Trimmed Clips (created when needed), unique name, original untouched.
     // A partial selection is re-encoded for exact boundaries (see ExportPlanner.Plan). While Shadow or manual capture runs,
-    // the export uses CPU x264 at Idle priority with two threads (user decision 0.5.4) so the capture encoder keeps the GPU.
+    // the export uses CPU x264 at Idle priority with two threads so the capture encoder keeps the GPU.
     async Task Save(string? folder, string? target = null, bool replace = false)
     {
         if (media == null || selection == null || export != null) return;

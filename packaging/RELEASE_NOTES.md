@@ -1,26 +1,32 @@
-# FRAME 1.1.0
+# FRAME 1.2.0
 
-A visual and polish update to FRAME 1.0. Your settings, hotkeys and recordings are kept.
+Quick capture comes to FRAME: screenshots and area recordings with one click or a shortcut, alongside Shadow Recording. Your settings, hotkeys and recordings are kept.
 
 ## What's new
 
 ### New
-- Small design change to the classic GUI: added fine desert sand that blows across the ground in gusts of wind.
-- This "What's new" list: when an update is available, FRAME shows what changed in Settings > General and again before you install.
+- **Advanced capture** page with Quick capture: **Smart screenshot** (the frame under the pointer), **Entire desktop**, **Drag and capture still** and **Drag and capture video**.
+- Each Quick capture action has its own global shortcut (set on the Advanced capture page; Print Screen can be used on its own). They also work while FRAME is in the tray and are in the tray menu.
+- Screenshots are saved as PNG, copied to the clipboard and opened in the Windows Snipping Tool.
+- **Drag and capture video** records a dragged rectangle with the sound you hear, also while Shadow Recording runs, with its own folder and video settings. Right-click inside the red frame or press Enter to save; Esc discards it. A progress bar shows the saving and then offers to open the video.
+- **Report a problem**, **Send feedback** and **Copy report** in Settings › Help and feedback, and an optional **Upload crash report** after an unexpected exit. They open a prefilled form on GitHub; nothing is sent until you press Submit there.
 
 ### Improved
-- The "FRAME closed unexpectedly" message is now a small card at the top right of the FRAME window, with Export diagnostics and Dismiss, instead of a box in the Capture page.
-- The Dark mode is simply called "Dark".
-- The note under Settings that explains which changes save at once now sits clearly apart from Advanced settings.
+- The Library is now called **Shadow library**.
+- The replay disk budget is now an optional limit (off by default). Replay duration is set on the Capture page.
+- The Settings entry is a slowly turning gear icon; Help and feedback is the last section of Settings.
+- Tooltips stay while the pointer is on the control.
+- The obsidian stone moves more smoothly and fades its light in and out.
 
 ### Fixed
-- Capture page controls (such as Change hotkey) could be cut off on the right when a note appeared above them.
+- A checkbox only reacts over its own text, not over the empty space beside it.
+- The obsidian stone no longer looks smaller when it lights up.
 
-Recording, audio and export behaviour are unchanged.
+Shadow Recording, manual recording, audio and export behaviour are unchanged.
 
 ## Download and install
 
-Download **FRAME-1.1.0-Setup.exe** below and run it. Setup installs FRAME for your Windows account and automatically downloads and verifies FFmpeg recording tools. Internet access is required the first time; there is no separate FFmpeg installation to perform afterward.
+Download **FRAME-1.2.0-Setup.exe** below and run it. Setup installs FRAME for your Windows account and automatically downloads and verifies FFmpeg recording tools. Internet access is required the first time; there is no separate FFmpeg installation to perform afterward.
 
 ## Upgrading
 

@@ -155,7 +155,8 @@ public partial class MainWindow : ICaptureCommands
             link.Tag = m == mode ? "Active" : null;
             System.Windows.Automation.AutomationProperties.SetItemStatus(link, m == mode ? "Current mode" : "");
         }
-        foreach (var nav in new[] { CaptureNav, LibraryNav, SettingsNav }) nav.Style = (Style)FindResource("ModeNavigationButton");
+        foreach (var nav in new[] { CaptureNav, QuickNav, LibraryNav, SettingsNav }) nav.Style = (Style)FindResource("ModeNavigationButton");
+        GearChanged(); // Dark and Light have no decorative clock: the gear turns there only on hover or in Settings
         Sidebar.Background = (Brush)FindResource("SidebarBackground");
     }
 

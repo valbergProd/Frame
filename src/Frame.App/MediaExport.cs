@@ -72,13 +72,13 @@ public static partial class MediaExport
     }
     static bool NeedsHead(Settings settings, Segment first, double cut) => cut > .5 / settings.Fps && cut < first.End - first.Start - .5 / settings.Fps;
 
-    public static async Task<string> ExportReplay(string exe, Settings settings, CapturePipeline p, LiveWindow window, string label, PreparedHead? prepared = null)
+    public static async Task<string> ExportReplay(string exe, Settings settings, CapturePipeline p, LiveWindow window, string label, PreparedHead? prepared = null, Action<double, string>? progress = null)
     {
         var watch = Stopwatch.StartNew(); double cpuBefore = Backend.RunCpuSeconds;
         string? reason;
         try
         {
-            var (file, why, stages) = await ExportReplayCopy(exe, settings, p, window, label, prepared);
+            var (file, why, stages) = await ExportReplayCopy(exe, settings, p, window, label, prepared, progress);
             if (file != null)
             {
                 DiagnosticLog.Write("replay-save", $"{label}: stream copy{(window.NeedsTail ? " + encoded still tail " + Backend.F(Math.Round(window.Tail, 2)) + " s" : "")}, {Backend.F(Math.Round(window.Range.End - window.Range.Start, 2))} s requested, {watch.Elapsed.TotalSeconds:0.00} s, ffmpeg CPU {Backend.RunCpuSeconds - cpuBefore:0.00} s · {stages}");
@@ -93,9 +93,9 @@ public static partial class MediaExport
     }
 
     // Returns (file, null, stage timings) on success or (null, reason, timings) when the full export has to do it.
-    static async Task<(string? File, string? Reason, string Stages)> ExportReplayCopy(string exe, Settings settings, CapturePipeline p, LiveWindow window, string label, PreparedHead? prepared)
+    static async Task<(string? File, string? Reason, string Stages)> ExportReplayCopy(string exe, Settings settings, CapturePipeline p, LiveWindow window, string label, PreparedHead? prepared, Action<double, string>? progress = null)
     {
-        var stages = new List<string>(); var clock = Stopwatch.StartNew();
+        var stages = new List<string>(); var clock = Stopwatch.StartNew(); progress?.Invoke(0, "Preparing the recording");
         void Stage(string name) { stages.Add($"{name} {clock.Elapsed.TotalSeconds:0.00}"); clock.Restart(); }
         var r = window.Range;
         // Segments overlapping the window by at least half a frame (a window edge exactly on a boundary adds nothing).
@@ -130,7 +130,7 @@ public static partial class MediaExport
             // create a ~2.8 dB transient even with perfect packet timestamps. Keep the original AAC stream continuous;
             // MP4 edit-list pre-roll makes an exact start possible without replacing the first audio packets.
             var audio = p.HasAudio ? await ReplayAudio(exe, p, body, dir, sourceStart, window.NeedsTail) : null;
-            Stage("prepare");
+            Stage("prepare"); progress?.Invoke(.65, "Writing the file");
             // Written beside the final file (same folder: the commit is a rename, never a copy across drives).
             output = Files.Reserve(settings.OutputDirectory, label, "mp4"); partial = output + ".partial.mp4";
             foreach (bool fast in new[] { true, false })
@@ -154,7 +154,7 @@ public static partial class MediaExport
                 args.AddRange(fast ? ["-moov_size", (65536 + 24 * (frames + packets)).ToString(CultureInfo.InvariantCulture)] : ["-movflags", "+faststart"]);
                 args.AddRange(["-f", "mp4", partial]);
                 var join = await Backend.Run(exe, args, 3600, Background);
-                Stage(fast ? "copy" : "copy-safe");
+                Stage(fast ? "copy" : "copy-safe"); progress?.Invoke(.85, "Checking the file");
                 string? problem = join.Code != 0 ? "stream copy failed: " + join.Text.Trim()
                     : fast && join.Text.Trim().Length > 0 ? "FFmpeg warned: " + join.Text.Trim().Split('\n')[0]
                     : await FileProblem(exe, partial, expected, settings.Fps, p.HasAudio, fast ? 1.5 / settings.Fps + .005 : .25);

@@ -1,13 +1,14 @@
 namespace Frame.Core;
 
 // Which shortcuts FRAME may register globally (RegisterHotKey consumes the key system-wide, also in games and text fields).
-// Single keys are allowed only where they do not take a normal key away: F1–F11, F13–F24, Pause, Scroll Lock.
+// Single keys are allowed only where they do not take a normal key away: F1–F11, F13–F24, Pause, Scroll Lock, Print Screen.
 public static class HotkeyChoice
 {
     static bool IsModifierKey(uint k) => k is 16 or 17 or 18 or 91 or 92 or (>= 160 and <= 165);
     // Letters, digits, space, Enter, Tab, Backspace, navigation/editing keys, numpad and punctuation.
     public static bool IsTypingKey(uint k) => k is 8 or 9 or 13 or 32 or (>= 33 and <= 46) or (>= 48 and <= 57) or (>= 65 and <= 90) or (>= 96 and <= 111) or (>= 186 and <= 192) or (>= 219 and <= 223) or 226;
-    public static bool SafeAlone(uint k) => k is (>= 112 and <= 135) and not 123 || k is 19 or 145;
+    // Print Screen (44) may be bound on its own when the user chooses to (2026-11-28): it takes no typing key away. Windows may already use it for the Snipping Tool; then registration fails and the user is told.
+    public static bool SafeAlone(uint k) => k is (>= 112 and <= 135) and not 123 || k is 19 or 145 or 44;
     // Combinations Windows or every app relies on (Alt+F4, Alt+Tab, Alt+Esc, Alt+Space, Ctrl+Esc, Ctrl+Shift+Esc, Ctrl+Alt+Del).
     static readonly (uint Modifiers, uint Key)[] Reserved = [(1, 115), (1, 9), (1, 27), (1, 32), (2, 27), (6, 27), (3, 46)];
 

@@ -70,9 +70,9 @@ public sealed class AudioPipe : IAsyncDisposable
     public double WriteBlockedSeconds { get { long t = Interlocked.Read(ref writeStarted); return t == 0 ? 0 : (clock.ElapsedTicks - t) / (double)Stopwatch.Frequency; } }
     long written, produced;
 
-    sealed class Slot(AudioSourceKind kind, string? deviceId)
+    sealed class Slot(AudioSourceKind kind, string? deviceId, bool compensate = false)
     {
-        public readonly AudioSourceKind Kind = kind; public readonly string? DeviceId = deviceId;
+        public readonly AudioSourceKind Kind = kind; public readonly string? DeviceId = deviceId; public readonly bool Compensate = compensate;
         public IAudioSource? Source; public Task? Starting; public IAudioSource? Candidate;
         public bool Live, EverLive, Fresh; public string? Reason; public DateTimeOffset? DownSince;
         public int Attempts; public long NextAttempt; public bool SwitchRequested;
@@ -84,7 +84,7 @@ public sealed class AudioPipe : IAsyncDisposable
         this.origin = origin;
         string name = "FrameAudio-" + Guid.NewGuid().ToString("N"); PipePath = @"\\.\pipe\" + name;
         pipe = new(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 38400);
-        if (settings.DesktopAudio) slots.Add(new(AudioSourceKind.Desktop, settings.OutputDevice));
+        if (settings.DesktopAudio) slots.Add(new(AudioSourceKind.Desktop, settings.OutputDevice, settings.NormalizeSystemVolume));
         if (settings.Microphone) slots.Add(new(AudioSourceKind.Microphone, settings.InputDevice));
     }
     public int EnabledSources => slots.Count;
@@ -97,7 +97,7 @@ public sealed class AudioPipe : IAsyncDisposable
         return Task.WhenAll(producer, writer);
     }
 
-    static IAudioSource Create(AudioSourceKind kind, string? deviceId) => SourceFactory?.Invoke(kind, deviceId) ?? new WasapiSource(kind == AudioSourceKind.Desktop, deviceId);
+    static IAudioSource Create(AudioSourceKind kind, string? deviceId, bool compensate = false) => SourceFactory?.Invoke(kind, deviceId) ?? new WasapiSource(kind == AudioSourceKind.Desktop, deviceId, compensate);
 
     async Task Produce()
     {
@@ -221,7 +221,7 @@ public sealed class AudioPipe : IAsyncDisposable
     }
     void BeginStart(Slot s)
     {
-        var candidate = Create(s.Kind, s.DeviceId); s.Candidate = candidate;
+        var candidate = Create(s.Kind, s.DeviceId, s.Compensate); s.Candidate = candidate;
         s.Starting = Task.Run(candidate.Start);
     }
     static void Retire(IAudioSource? source) { if (source != null) _ = Task.Run(async () => { try { await source.DisposeAsync(); } catch { } }); }
@@ -401,7 +401,7 @@ internal sealed class EndpointWatcher : IDisposable
     }
 }
 
-internal sealed class WasapiSource(bool loopback, string? deviceId) : IAudioSource
+internal sealed class WasapiSource(bool loopback, string? deviceId, bool compensateVolume = false) : IAudioSource
 {
     readonly float[] ring = new float[96000];
     readonly object sync = new();
@@ -451,6 +451,15 @@ internal sealed class WasapiSource(bool loopback, string? deviceId) : IAudioSour
             bool floating = fmt.Tag == 3 || (fmt.Tag == 65534 && Marshal.ReadInt16(format, 24) == 3);
             if (fmt.Channels is < 1 or > 2 || (floating ? fmt.Bits != 32 : fmt.Bits != 16)) throw new NotSupportedException("Audio requires a mono/stereo PCM16 or float32 endpoint. Set the endpoint to stereo in Windows sound settings.");
             using var signal = new AutoResetEvent(false);
+            // Loopback is taken after the device's Windows volume: restore the level the programs play (Advanced capture only, see AudioGain). Devices with hardware volume are left alone.
+            IAudioEndpointVolume? volume = null; float gain = 1f; long gainChecked = 0;
+            if (loopback && compensateVolume)
+                try
+                {
+                    var volumeIid = typeof(IAudioEndpointVolume).GUID;
+                    if (device.Activate(ref volumeIid, 23, 0, out var volumeObject) == 0 && volumeObject is IAudioEndpointVolume v) { volume = v; if (v.QueryHardwareSupport(out uint support) == 0 && (support & 1) != 0) volume = null; }
+                }
+                catch (Exception ex) when (ex is COMException or InvalidCastException) { volume = null; }
             Check(client.Initialize(0, (loopback ? 0x20000u : 0u) | 0x40000, 1_000_000, 0, format, 0));
             Check(client.SetEventHandle(signal.SafeWaitHandle.DangerousGetHandle()));
             var service = typeof(IAudioCaptureClient).GUID; Check(client.GetService(ref service, out var cap)); capture = (IAudioCaptureClient)cap;
@@ -459,6 +468,12 @@ internal sealed class WasapiSource(bool loopback, string? deviceId) : IAudioSour
             while (!stop.IsCancellationRequested)
             {
                 signal.WaitOne(50); Check(capture.GetNextPacketSize(out var size));
+                if (volume != null && Environment.TickCount64 - gainChecked >= 100)
+                {
+                    gainChecked = Environment.TickCount64;
+                    try { volume.GetMasterVolumeLevel(out float masterDb); volume.GetMute(out bool muted); gain = AudioGain.Compensation(masterDb, muted, false); }
+                    catch (Exception ex) when (ex is COMException or InvalidCastException) { gain = 1f; }
+                }
                 while (size > 0)
                 {
                     Check(capture.GetBuffer(out var data, out var frames, out var flags, out _, out _));
@@ -468,7 +483,7 @@ internal sealed class WasapiSource(bool loopback, string? deviceId) : IAudioSour
                         if ((flags & 1) != 0 && !firstPacket) Discontinuities++; firstPacket = false;
                         var raw = new byte[frames * fmt.Align]; if ((flags & 2) == 0) Marshal.Copy(data, raw, 0, raw.Length);
                         float Sample(int f, int c) { int offset = f * fmt.Align + Math.Min(c, fmt.Channels - 1) * (fmt.Bits / 8); return floating ? BitConverter.ToSingle(raw, offset) : BitConverter.ToInt16(raw, offset) / 32768f; }
-                        while (phase < frames) { int f = (int)phase; Push(Sample(f, 0), Sample(f, 1)); phase += ratio; }
+                        while (phase < frames) { int f = (int)phase; Push(Math.Clamp(Sample(f, 0) * gain, -1f, 1f), Math.Clamp(Sample(f, 1) * gain, -1f, 1f)); phase += ratio; }
                         phase -= frames;
                     }
                     finally { Check(capture.ReleaseBuffer(frames)); }
@@ -484,6 +499,17 @@ internal sealed class WasapiSource(bool loopback, string? deviceId) : IAudioSour
         }
     }
     static void Check(int hr) => Marshal.ThrowExceptionForHR(hr);
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IAudioEndpointVolume
+    {
+        [PreserveSig] int RegisterControlChangeNotify(nint notify); [PreserveSig] int UnregisterControlChangeNotify(nint notify); [PreserveSig] int GetChannelCount(out uint count);
+        [PreserveSig] int SetMasterVolumeLevel(float db, ref Guid context); [PreserveSig] int SetMasterVolumeLevelScalar(float level, ref Guid context);
+        [PreserveSig] int GetMasterVolumeLevel(out float db); [PreserveSig] int GetMasterVolumeLevelScalar(out float level);
+        [PreserveSig] int SetChannelVolumeLevel(uint channel, float db, ref Guid context); [PreserveSig] int SetChannelVolumeLevelScalar(uint channel, float level, ref Guid context);
+        [PreserveSig] int GetChannelVolumeLevel(uint channel, out float db); [PreserveSig] int GetChannelVolumeLevelScalar(uint channel, out float level);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid context); [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+        [PreserveSig] int GetVolumeStepInfo(out uint step, out uint steps); [PreserveSig] int VolumeStepUp(ref Guid context); [PreserveSig] int VolumeStepDown(ref Guid context);
+        [PreserveSig] int QueryHardwareSupport(out uint mask); [PreserveSig] int GetVolumeRange(out float min, out float max, out float increment);
+    }
     public async ValueTask DisposeAsync() { stop.Cancel(); if (worker != null) await worker; stop.Dispose(); }
     [StructLayout(LayoutKind.Sequential, Pack = 2)] struct WaveFormat { public ushort Tag, Channels; public uint Rate, Bytes; public ushort Align, Bits, Extra; }
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IMMDeviceEnumerator

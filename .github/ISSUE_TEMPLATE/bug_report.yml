@@ -1,0 +1,65 @@
+name: Report a problem
+description: Something does not work as expected in FRAME.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping to improve FRAME. **Issues on GitHub are public**: please do not paste personal details (names, e-mail addresses, private file paths).
+        **Paste first, attach only if asked.** In FRAME open **Settings › Help and feedback › Copy report** and paste the text into "Report text" below (personal names are removed; please read it first). Only attach the diagnostics ZIP (**Settings › Advanced settings › Export diagnostics**) if you are asked to.
+  - type: input
+    id: version
+    attributes:
+      label: FRAME version
+      description: Filled in by the "Report a problem" button in FRAME (Settings).
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Shadow Recording
+        - Manual recording
+        - Shadow library (clips, trim, Crop for social)
+        - Advanced capture · Quick capture (screenshots, drag video)
+        - Settings, hotkeys or tray
+        - Install or update
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be repeated?
+      description: Steps, a game or program that was running, whether it happens every time.
+    validations:
+      required: false
+  - type: textarea
+    id: report
+    attributes:
+      label: Report text
+      description: Paste the text from FRAME's "Copy report" button here.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything else (graphics card, number of screens, audio devices)
+    validations:
+      required: false

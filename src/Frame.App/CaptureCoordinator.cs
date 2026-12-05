@@ -18,6 +18,14 @@ public sealed class CaptureCoordinator : IAsyncDisposable
     string? sessionRoot;
     bool preserveRecovery;
     internal void PreserveRecovery() => preserveRecovery = true;
+    /// <summary>
+    /// Advanced capture only: a recording without pauses is saved the way Shadow replays are, by stream copy of the
+    /// recorded one-second segments (plus an encoded still tail), instead of decoding and encoding the whole recording again. The replay save has its own full re-encode fallback. Off (default) for
+    /// Shadow Recording and manual recording: they keep the validated full export.
+    /// </summary>
+    public bool FastFinish { get; set; }
+    /// <summary>Progress (0 to 1) and a short text while a finished recording is being saved (Advanced capture shows it as a progress bar).</summary>
+    public event Action<double, string>? SaveProgress;
     public RecordingState State => machine.State;
     public bool Replay { get; private set; }
     public bool Busy => pipelines.Count > 0;
@@ -109,28 +117,49 @@ public sealed class CaptureCoordinator : IAsyncDisposable
         }
         finally { gate.Release(); }
     }
-    public async Task<IReadOnlyList<string>> StopRecording()
+    /// <param name="trimEndSeconds">Advanced capture: the recording ended this long after the picture went still; the still tail is cut off the saved video (but at least one second is kept).</param>
+    public async Task<IReadOnlyList<string>> StopRecording(double trimEndSeconds = 0)
     {
         await gate.WaitAsync(); try
         {
             if (State is not (RecordingState.Recording or RecordingState.Paused)) return [];
             CloseRanges(); Move(RecordingState.Finalizing);
+            if (trimEndSeconds > 0) foreach (var p in pipelines) if (ranges.TryGetValue(p, out var rr) && rr.Count > 0) { var last = rr[^1]; rr[^1] = new TimeRange(last.Start, Math.Max(last.Start + 1, last.End - trimEndSeconds)); }
+            var stages = Stopwatch.StartNew(); string Stage(string name) { string s = $"{name} {stages.Elapsed.TotalSeconds:0.0}"; return s; }
+            var timeline = new List<string>();
             try
             {
-                await Journal();
+                SaveProgress?.Invoke(.02, "Finishing the recording"); await Journal(); timeline.Add(Stage("journal"));
                 // Do not make a manual save depend on gfxcapture closing its open segment. A still source never sends
                 // the next frame; export the recorded data plus its still tail before releasing the pipelines.
-                await WaitForTail();
+                await WaitForTail(); timeline.Add(Stage("tail")); SaveProgress?.Invoke(.1, "Preparing the recording");
                 foreach (var p in pipelines) p.Refresh();
+                if (FastFinish && !Replay && pipelines.All(p => ranges.TryGetValue(p, out var rr) && rr.Count == 1))
+                {
+                    // Stream copy of the whole recording: the window runs from the first recorded segment to the end of the recording (the capture is still running, as for a replay save).
+                    var windows = pipelines.ToDictionary(p => p, p => ReplayWindow.Live(p.Segments, 24 * 3600, ranges[p][0].End));
+                    if (windows.Values.All(w => w != null))
+                    {
+                        var fast = new List<string>();
+                        foreach (var p in pipelines) fast.Add(await MediaExport.ExportReplay(exe, settings, p, windows[p]!, "Recording " + p.Label, null, (f, s) => SaveProgress?.Invoke(.1 + f * .8, s))); timeline.Add(Stage("copied"));
+                        SaveProgress?.Invoke(.92, "Closing the capture");
+                        await Task.WhenAll(pipelines.Select(p => p.DisposeAsync().AsTask()));
+                        ranges.Clear(); open.Clear(); Move(RecordingState.Idle);
+                        await StopPipelines(true); timeline.Add(Stage("released")); SaveProgress?.Invoke(1, "Done");
+                        DiagnosticLog.Write("recording-save", "fast finish (stream copy), stages (s from the stop): " + string.Join(", ", timeline));
+                        Notice?.Invoke($"Saved {fast.Count} recording{(fast.Count > 1 ? "s" : "")}."); return fast;
+                    }
+                }
                 var exports = await Task.WhenAll(pipelines.Where(p => ranges[p].Count > 0)
-                    .Select(p => MediaExport.PrepareRecording(exe, settings, p, ranges[p], "Recording " + p.Label)));
+                    .Select(p => MediaExport.PrepareRecording(exe, settings, p, ranges[p], "Recording " + p.Label))); timeline.Add(Stage("prepared")); SaveProgress?.Invoke(.3, "Writing the file");
                 // Keep Shadow running, but release manual-only encoders before the full recording export.
-                if (!Replay) await Task.WhenAll(pipelines.Select(p => p.DisposeAsync().AsTask()));
+                if (!Replay) await Task.WhenAll(pipelines.Select(p => p.DisposeAsync().AsTask())); timeline.Add(Stage("capture stopped"));
                 var files = new List<string>();
-                foreach (var export in exports) files.Add(await export());
+                foreach (var export in exports) files.Add(await export()); timeline.Add(Stage("exported")); SaveProgress?.Invoke(.95, "Closing the capture");
                 if (files.Count == 0) throw new IOException("Recording was too short to contain a video frame.");
                 ranges.Clear(); open.Clear(); Move(RecordingState.Idle);
-                if (!Replay) await StopPipelines(true); else await Journal();
+                if (!Replay) await StopPipelines(true); else await Journal(); timeline.Add(Stage("released"));
+                DiagnosticLog.Write("recording-save", "stages (s from the stop): " + string.Join(", ", timeline));
                 Notice?.Invoke($"Saved {files.Count} recording{(files.Count > 1 ? "s" : "")}."); return files;
             }
             catch { Move(RecordingState.Faulted); Replay = false; await StopPipelines(); throw; }
@@ -198,7 +227,7 @@ public sealed class CaptureCoordinator : IAsyncDisposable
                 p.Refresh();
                 if (ObserveReplayGame != null && games.TryGetValue(p, out var game)) game.History.Add(p.Position, ObserveReplayGame(game.Sources));
                 double? pin = ranges.TryGetValue(p, out var r) && r.Count > 0 ? r[0].Start : open.TryGetValue(p, out var start) ? start : null;
-                foreach (var segment in ReplayLogic.Trim(p.Segments, Replay ? Math.Max(settings.ReplaySeconds, retainSeconds) + 2 : 2, (long)settings.ReplayBudgetMb * 1024 * 1024 / pipelines.Count, pin)) { File.Delete(segment.Path); p.Segments.Remove(segment); }
+                foreach (var segment in ReplayLogic.Trim(p.Segments, Replay ? Math.Max(settings.ReplaySeconds, retainSeconds) + 2 : 2, settings.ReplayBudgetBytes / pipelines.Count, pin)) { File.Delete(segment.Path); p.Segments.Remove(segment); }
             }
         }
         catch (Exception e) { await Fail(new FaultSignals(e.Message.Contains("disk space"), false, false, null, e.Message)); }

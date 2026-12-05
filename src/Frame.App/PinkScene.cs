@@ -32,7 +32,7 @@ sealed class PinkScene : IModeScene
 {
     static readonly (string Key, string Name)[] Backgrounds = [("sakura-garden", "Sakura garden"), ("pink-1", "Rebel skyline"), ("pink-2", "Crystal palace"), ("pink-3", "Enchanted valley"), ("pink-4", "Rose city"), (PinkOptions.SimplyPink, "Simply Pink")];
     static readonly string[] EffectNames = ["Hearts", "Flowers", "Sakura petals", "Sparkles", "Butterflies", "Ribbons and bows", "Dogs"];
-    const double Sidebar = 190; // MainWindow's sidebar column (its empty middle hosts the hidden heart)
+    const double Sidebar = 222; // MainWindow's sidebar column (its empty middle hosts the hidden heart)
     const int ImageWidth = 1672, ImageHeight = 941;
     readonly ModeContext context;
     readonly string[] args = Environment.GetCommandLineArgs();

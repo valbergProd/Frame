@@ -80,6 +80,27 @@ static class DiagnosticsExport
         return new(entries, skipped);
     }
 
+    // The same summary as summary.txt in the ZIP, as text for the clipboard ("Copy report"): versions, system, displays, audio, recording and FFmpeg configuration and the last warnings/errors of the
+    // newest log files. Redacted like the ZIP. No files are written, nothing is uploaded.
+    public static string Report(Context context)
+    {
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var errors = new List<string>();
+        try
+        {
+            string logs = Path.Combine(context.DataFolder, "Logs");
+            if (Directory.Exists(logs))
+                foreach (var file in new DirectoryInfo(logs).GetFiles("FRAME-*.log").OrderByDescending(f => f.LastWriteTimeUtc).Take(2).Reverse())
+                    using (var s = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        if (s.Length > 1024 * 1024) s.Seek(-1024 * 1024, SeekOrigin.End);
+                        using var r = new StreamReader(s); errors.AddRange(r.ReadToEnd().Split('\n').Select(ParseError).Where(e => e != null)!);
+                    }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { errors.Add("(the log could not be read: " + e.Message + ")"); }
+        return DiagnosticsRedaction.Redact(Summary(context, errors.TakeLast(25), [], [], archive: false), profile, Environment.UserName, Environment.MachineName);
+    }
+
     static string? ParseError(string line)
     {
         if (!line.TrimStart().StartsWith('{')) return null;
@@ -93,12 +114,12 @@ static class DiagnosticsExport
         catch (JsonException) { return null; }
     }
 
-    static string Summary(Context c, IEnumerable<string> errors, IReadOnlyList<string> entries, IReadOnlyList<string> skipped)
+    static string Summary(Context c, IEnumerable<string> errors, IReadOnlyList<string> entries, IReadOnlyList<string> skipped, bool archive = true)
     {
         var s = new StringBuilder();
         var exe = Environment.ProcessPath ?? "";
         string build = File.Exists(exe) ? System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).ProductVersion + $" (exe built {File.GetLastWriteTimeUtc(exe):u})" : "unknown";
-        s.AppendLine($"FRAME diagnostics · exported {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}");
+        s.AppendLine($"FRAME {(archive ? "diagnostics · exported" : "report · copied")} {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}");
         s.AppendLine($"FRAME {DiagnosticLog.Version} · build {build}");
         s.AppendLine($"Installed at: {AppContext.BaseDirectory}");
         s.AppendLine();
@@ -116,8 +137,8 @@ static class DiagnosticsExport
         var list = errors.ToList();
         if (list.Count == 0) s.AppendLine("  none logged"); else foreach (var e in list) s.AppendLine("  " + e);
         s.AppendLine();
-        s.AppendLine("Files in this archive: " + string.Join(", ", entries.Append("summary.txt").Append("README.txt")));
-        if (skipped.Count > 0) { s.AppendLine("Not included:"); foreach (var x in skipped) s.AppendLine("  " + x); }
+        if (archive) s.AppendLine("Files in this archive: " + string.Join(", ", entries.Append("summary.txt").Append("README.txt")));
+        if (archive && skipped.Count > 0) { s.AppendLine("Not included:"); foreach (var x in skipped) s.AppendLine("  " + x); }
         return s.ToString();
     }
     // Windows 11 still reports "Windows 10" in ProductName; the build number (22000 or newer) tells them apart.

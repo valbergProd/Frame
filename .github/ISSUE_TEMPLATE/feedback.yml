@@ -1,0 +1,31 @@
+name: Send feedback
+description: An idea, a wish, something confusing, or something you like.
+title: "[Feedback] "
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us what you think. **Issues on GitHub are public**: please do not paste personal details.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of feedback is it?
+      options:
+        - Idea or wish
+        - Something is confusing
+        - Something I like
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: feedback
+    attributes:
+      label: Your feedback
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: FRAME version
+      description: Filled in by the "Send feedback" button in FRAME (Settings).

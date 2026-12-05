@@ -62,7 +62,7 @@ public static class Backend
     public static double RunCpuSeconds => TimeSpan.FromTicks(Interlocked.Read(ref runCpuTicks)).TotalSeconds;
     public static async Task<(int Code, string Text)> Run(string exe, IEnumerable<string> args, int seconds = 30, ProcessPriorityClass? priority = null)
     {
-        using var p = Start(exe, args);
+        using var p = Start(exe, args); var runWatch = Stopwatch.StartNew();
         // Exports run below normal priority so a game and the capture engine keep precedence.
         if (priority is { } level) try { p.PriorityClass = level; } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         var stderr = p.StandardError.ReadToEndAsync(); var stdout = p.StandardOutput.ReadToEndAsync();
@@ -70,6 +70,7 @@ public static class Backend
         try { await p.WaitForExitAsync(timeout.Token); }
         catch (OperationCanceledException) { if (!p.HasExited) p.Kill(true); throw new TimeoutException("The media engine did not respond in time."); }
         try { Interlocked.Add(ref runCpuTicks, p.TotalProcessorTime.Ticks); } catch (InvalidOperationException) { }
+        if (runWatch.Elapsed.TotalSeconds >= 1) DiagnosticLog.Write("media-run", $"{Path.GetFileNameWithoutExtension(exe)} took {runWatch.Elapsed.TotalSeconds:0.0} s{(priority is { } level2 ? " (" + level2 + ")" : "")}: " + string.Join(' ', args.Where(a2 => a2.StartsWith('-') && a2.Length < 14).Take(12)));
         return (p.ExitCode, await stdout + await stderr);
     }
     // Video encoding exactly as the capture engine records it (also used to encode a replay's still tail, so the tail

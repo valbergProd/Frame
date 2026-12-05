@@ -77,11 +77,26 @@ public partial class MainWindow
         }
         var body = new StackPanel();
         body.Children.Add(new TextBlock { Text = "FRAME closed unexpectedly", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(245, 238, 230)) });
-        body.Children.Add(new TextBlock { Text = "FRAME did not close normally last time. You can export diagnostic information to help investigate the issue.", FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(199, 184, 170)), Margin = new Thickness(0, 3, 0, 0) });
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-8, 6, 0, 0) };
-        row.Children.Add(Link("Export diagnostics", "Save a ZIP with logs and system details to share with the FRAME team", async () => { if (await ExportDiagnosticsInteractive() != null) DismissUnexpectedExit(); }));
-        row.Children.Add(Link("Dismiss", "Hide this note; the logs are kept", DismissUnexpectedExit));
-        body.Children.Add(row);
+        body.Children.Add(new TextBlock { Text = "FRAME did not close normally last time. You can send a crash report to GitHub (optional) or export diagnostic information to help investigate the issue.", FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(199, 184, 170)), Margin = new Thickness(0, 3, 0, 0) });
+        var info = (TextBlock)body.Children[1];
+        // Buttons: "Upload crash report" sits where the primary/close button normally is (bottom right), "Close" next to it, "Export diagnostics" at the left. All optional.
+        var pillTemplate = (ControlTemplate)System.Windows.Markup.XamlReader.Parse("<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><Border Background='Transparent' BorderBrush='#E5AC52' BorderThickness='1' CornerRadius='3' Padding='12,4'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border></ControlTemplate>");
+        var uploadText = new TextBlock { Text = "Upload crash report", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = gold };
+        var upload = new Button { Content = uploadText, Template = pillTemplate, Cursor = System.Windows.Input.Cursors.Hand, FocusVisualStyle = (Style)FindResource("QuietFocus"), Margin = new Thickness(6, 0, 0, 0) };
+        System.Windows.Automation.AutomationProperties.SetName(upload, "Upload crash report");
+        upload.MouseEnter += (_, _) => uploadText.Foreground = hover; upload.MouseLeave += (_, _) => uploadText.Foreground = gold;
+        upload.Click += (_, _) =>
+        {
+            OpenLink(CrashReportUrl()); DiagnosticLog.Write("feedback", "User opened the crash report form");
+            info.Text = "GitHub is open in your browser with the crash details filled in. Read it and press Submit there, or just close that page. Paste the text from Copy report into it if you like; attach the diagnostics ZIP only if asked.";
+        };
+        TooltipPolish.Describe(upload, "Opens a new GitHub issue with the crash details filled in (personal names removed). Nothing is sent until you press Submit on GitHub");
+        var links = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-8, 6, 0, 0) };
+        links.Children.Add(Link("Copy report", "Copy the crash details and a short system report as text (nothing is sent); paste it into a GitHub issue", () => CopyReport(true)));
+        links.Children.Add(Link("Export diagnostics", "Save a ZIP with logs and system details; attach it to the GitHub issue only if asked", async () => { if (await ExportDiagnosticsInteractive() != null) DismissUnexpectedExit(); }));
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
+        buttons.Children.Add(Link("Close", "Hide this note; the logs are kept", DismissUnexpectedExit)); buttons.Children.Add(upload);
+        body.Children.Add(links); body.Children.Add(buttons);
         UnexpectedExitCard.Child = body; UnexpectedExitCard.Visibility = Visibility.Visible;
     }
     void DismissUnexpectedExit()
@@ -134,7 +149,7 @@ public partial class MainWindow
         var displays = Safe(() => string.Join(Environment.NewLine, Native.Displays().Select(d => $"  {d.Name}: {d.Bounds.Width} × {d.Bounds.Height} at ({d.Bounds.X}, {d.Bounds.Y}), scale {Native.Scale((nint)d.MonitorHandle) * 100:0} %")));
         var audio = Safe(() => $"  Desktop audio {(settings.DesktopAudio ? "on" : "off")}, microphone {(settings.Microphone ? "on" : "off")}; selected output: {(string.IsNullOrEmpty(settings.OutputDevice) ? "Windows default" : "a specific device")}, input: {(string.IsNullOrEmpty(settings.InputDevice) ? "Windows default" : "a specific device")}"
             + Environment.NewLine + "  Playback devices: " + string.Join("; ", AudioDevices.List(true).Skip(1).Select(d => d.Name)) + Environment.NewLine + "  Recording devices: " + string.Join("; ", AudioDevices.List(false).Skip(1).Select(d => d.Name)));
-        var recording = $"  Shadow Recording {(engine.Replay ? "on" : "off")}, state {engine.State}, replay length {settings.ReplaySeconds} s, disk budget {settings.ReplayBudgetMb} MB{Environment.NewLine}" +
+        var recording = $"  Shadow Recording {(engine.Replay ? "on" : "off")}, state {engine.State}, replay length {settings.ReplaySeconds} s, disk budget {(settings.ReplayBudgetEnabled ? settings.ReplayBudgetMb + " MB" : "off (no limit)")}{Environment.NewLine}" +
             $"  {settings.Fps} FPS, output {(settings.OutputHeight == 0 ? "native" : settings.OutputHeight + "p")}, {settings.BitrateMbps} Mbps, encoder setting '{settings.Encoder}' → {(ready ? ChooseEncoder().Id : "engine not ready")}, combined {settings.Combined}, cursor {settings.Cursor}{Environment.NewLine}" +
             $"  Source: {(testSource.Length > 0 ? "diagnostics test source" : selected.Count + " display(s)")}; hotkeys: {string.Join(", ", settings.Hotkeys.Select(h => h.Action + " " + FormatHotkey(h)))}" + (hotkeyIssue.Length > 0 ? Environment.NewLine + "  " + hotkeyIssue : "") +
             (fault != null ? $"{Environment.NewLine}  Last recording fault: {fault.At:u} · {fault.Kind} · {fault.Explanation}" : "");

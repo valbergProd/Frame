@@ -1,8 +1,8 @@
 # FRAME
 
-FRAME is a Windows screen recorder with disk-backed Shadow Recording, manual recording, a clip library and trimming. Save the last moments of your selected displays without starting a separate recording beforehand. [Download setup](https://github.com/valbergProd/Frame/releases/download/v1.1.0/FRAME-1.1.0-Setup.exe).
+FRAME is a Windows screen recorder with disk-backed Shadow Recording, manual recording, Advanced capture (screenshots and area recordings), a clip library and trimming. Save the last moments of your selected displays without starting a separate recording beforehand. [Download setup](https://github.com/valbergProd/Frame/releases/download/v1.2.0/FRAME-1.2.0-Setup.exe).
 
-**Current release: 1.1.0.** Windows x64.
+**Current release: 1.2.0.** Windows x64.
 
 ![The FRAME window: Shadow Recording is active, the replay length slider is at 5 minutes](docs/images/frame-window.png)
 
@@ -11,7 +11,8 @@ FRAME is a Windows screen recorder with disk-backed Shadow Recording, manual rec
 - Shadow replay and manual recording with pause/resume.
 - Primary-display default, remembered display choices and startup preferences.
 - Desktop and microphone audio; hardware encoder selection when supported.
-- Clip library, trimming and export framing.
+- Advanced capture: Smart screenshot, Entire desktop, Drag and capture still and Drag and capture video, each with its own global shortcut, running alongside Shadow Recording.
+- Shadow library, trimming and export framing.
 - Five visual modes: Original GUI, Dark, Pink, Light and Emo.
 - Update checks and user-initiated download/installation from this repository's Releases.
 
@@ -45,6 +46,13 @@ Installer releases are available on the [Releases page](https://github.com/valbe
 See the [changelog](docs/CHANGELOG.md), the [acceptance checklist](docs/ACCEPTANCE.md) and the [known limitations](docs/LIMITATIONS.md). Tests run in isolated folders under `work`; never use a user's settings or recordings as fixtures. Desktop capture, hardware and installer acceptance still require local Windows testing.
 
 Local handover notes, validation reports and development history, builds, installed test copies and generated recordings are not versioned.
+
+## Feedback and bug reports
+
+GitHub is the place for both. In FRAME, **Settings › Help and feedback** has **Report a problem** and **Send feedback**; they open a form on this repository's [Issues](https://github.com/valbergProd/Frame/issues) page with the FRAME and Windows versions filled in. Nothing is sent until you press Submit on GitHub.
+
+- **Paste first, attach only if asked.** Use **Settings › Help and feedback › Copy report** and paste the text into the issue (user and computer names are removed; please read it first, because issues are public). A diagnostics ZIP (**Settings › Advanced settings › Export diagnostics**: logs and settings, never videos, screenshots or audio) is only attached when you are asked for it.
+- After FRAME closed unexpectedly, the next start shows a small card with an optional **Upload crash report** button (it opens the crash report form with the redacted crash details filled in), **Copy report** (the same details as text) and **Close**.
 
 ## License
 
