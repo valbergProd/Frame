@@ -49,7 +49,7 @@ public partial class MainWindow : Window
         };
         IsVisibleChanged += (_, _) => UpdateLoadingText();
         Closed += (_, _) => loadingTimer.Stop();
-        DesertBackdrop.Background = DesertAppearance.Background(); atmosphere = new(this, SandDrift, DuneFlow, ShadowButton, RecordButton); InitGearSpin();
+        DesertBackdrop.Background = DesertAppearance.Background(); atmosphere = new(this, SandDrift, DuneFlow, ShadowButton, RecordButton); InitGearSpin(); InitUpdateBadge();
         if (!args.Contains("--no-waves")) atmosphere.Waves = new DesertWaves(DesertBackdrop, ((ImageBrush)DesertBackdrop.Background).ImageSource); // --no-waves: diagnostics (cost comparison)
         atmosphere.VisibilityUpdated += UpdateLoadingText;
         HistorySlider.Committed += CommitHistory;
@@ -160,6 +160,11 @@ public partial class MainWindow : Window
             {
                 ShowPage(SettingsPage, "", ""); foreach (var section in SettingsPage.Children.OfType<Expander>()) section.IsExpanded = section.Header as string == "Advanced settings";
                 UpdateLayout(); await Task.Delay(300); PageScroll.ScrollToEnd(); await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            }
+            if (args.Contains("--render-update-badge")) // diagnostic: the glowing "Update available" note with a made-up newer release
+            {
+                var home = new Uri("https://github.com/" + UpdateRepository); availableUpdate = new(ReleaseVersion.Parse("9.9.9")!, home, home, "FRAME-9.9.9-Setup.exe", 1, new string('0', 64)); RefreshUpdates();
+                await Task.Delay(1500); UpdateLayout(); for (int i = 0; i < 40; i++) updateFlames?.Advance(1 / 30.0, mode == VisualMode.Original); UpdateLayout(); if (Array.IndexOf(args, "--render-update-flames") is int rf and >= 0) await RenderUpdateFlames(args[rf + 1]);   // the window is off screen here, so the clock does not run: one second of flames by hand
             }
             if (args.Contains("--render-updates"))
             {
@@ -276,6 +281,13 @@ public partial class MainWindow : Window
         {
             try { await GearTest(args[gearTest + 1]); }
             catch (Exception error) { await File.WriteAllTextAsync(args[gearTest + 1] + ".error.txt", error.ToString()); }
+            if (!quitting && !quitRequested) await Quit(); return;
+        }
+        int updateInstallTest = Array.IndexOf(args, "--update-install-test");
+        if (updateInstallTest >= 0 && args.Contains("--data"))
+        {
+            try { await UpdateInstallTest(args[updateInstallTest + 1]); }
+            catch (Exception error) { await File.WriteAllTextAsync(args[updateInstallTest + 1] + ".error.txt", error.ToString()); }
             if (!quitting && !quitRequested) await Quit(); return;
         }
         int videoTest = Array.IndexOf(args, "--advanced-video-test");

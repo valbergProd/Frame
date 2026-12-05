@@ -115,7 +115,7 @@ public partial class MainWindow : ICaptureCommands
         double offset = PageScroll.VerticalOffset; ShowPage(currentPage ?? HomePage, "", ""); PageScroll.ScrollToVerticalOffset(offset); // Settings/Library keep their place
         DrawMonitors(); UpdateFailurePanel(); UpdateApplyState(); FitRecordButton();
         if (engineProblem != null) ShowEngineProblem(engineProblem); // its panel is built with the palette of the moment
-        UpdateState();
+        UpdateState(); UpdateBadgeRefresh();   // the update note's glow follows the mood's accent colour and clock
         if (changed && modeApplied) DiagnosticLog.Write("visual-mode", $"{VisualModes.Name(previous)} → {VisualModes.Name(next)}{(persist ? "" : " (not saved)")}");
     }
     // Original GUI / Cinematic D brushes of the 0.5.5 Capture page (were SettingsView.ApplyTheme): always the dark desert look.

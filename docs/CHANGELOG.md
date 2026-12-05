@@ -1,3 +1,8 @@
+# FRAME 1.2.1 · Install update and update note · 5 December 2026
+
+- Install update now stops Shadow Recording (and saves a running manual or Advanced capture recording) by itself before it installs, instead of asking you to stop it first.
+- A glowing "Update available" note above the Settings gear shows when a new version is out (burning with small, flickering flames in Original GUI, and with hearts in Pink mode); clicking it opens the update in Settings.
+
 # FRAME 1.2.0 · Advanced capture (Quick capture) · 5 December 2026
 
 - New **Advanced capture** page with Quick capture: **Smart screenshot** (the frame under the pointer), **Entire desktop**, **Drag and capture still** and **Drag and capture video**. Each has its own global shortcut on the page (not set by default; Print Screen can be used on its own), works while FRAME is in the tray and is also in the tray menu. Pictures are saved as PNG, copied to the clipboard and opened in the Windows Snipping Tool.

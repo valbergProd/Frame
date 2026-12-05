@@ -12,8 +12,10 @@ static class QuietDialog
     // Returns true only when the user chose the confirming action.
     public static bool Confirm(Window? owner, string title, string message, string confirm, string cancel = "Cancel") => Show(owner, title, message, confirm, cancel);
     public static void Inform(Window? owner, string title, string message) => Show(owner, title, message, null, "OK");
+    internal static bool? TestAnswer;   // diagnostics only (--update-install-test): answer without showing the dialog
     static bool Show(Window? owner, string title, string message, string? confirm, string close)
     {
+        if (TestAnswer is bool answer) return answer && confirm != null;
         bool confirmed = false;
         var window = new Window { Title = "FRAME · " + title, Width = 460, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = owner == null || !owner.IsVisible, WindowStartupLocation = owner is { IsVisible: true } ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen, Topmost = owner == null || !owner.IsVisible };
         if (owner is { IsVisible: true }) window.Owner = owner;

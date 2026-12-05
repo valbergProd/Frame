@@ -1,8 +1,8 @@
 # FRAME
 
-FRAME is a Windows screen recorder with disk-backed Shadow Recording, manual recording, Advanced capture (screenshots and area recordings), a clip library and trimming. Save the last moments of your selected displays without starting a separate recording beforehand. [Download setup](https://github.com/valbergProd/Frame/releases/download/v1.2.0/FRAME-1.2.0-Setup.exe).
+FRAME is a Windows screen recorder with disk-backed Shadow Recording, manual recording, Advanced capture (screenshots and area recordings), a clip library and trimming. Save the last moments of your selected displays without starting a separate recording beforehand. [Download setup](https://github.com/valbergProd/Frame/releases/download/v1.2.1/FRAME-1.2.1-Setup.exe).
 
-**Current release: 1.2.0.** Windows x64.
+**Current release: 1.2.1.** Windows x64.
 
 ![The FRAME window: Shadow Recording is active, the replay length slider is at 5 minutes](docs/images/frame-window.png)
 

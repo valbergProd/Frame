@@ -1,6 +1,6 @@
 # FRAME quickstart
 
-Current release: 1.2.0. See the [changelog](CHANGELOG.md) for current status.
+Current release: 1.2.1. See the [changelog](CHANGELOG.md) for current status.
 
 1. Start `FRAME.exe`. A self-contained build includes the .NET runtime; a framework-dependent build requires the .NET 8 Windows Desktop Runtime, x64.
 2. FRAME Setup prepares FFmpeg automatically (internet required on first install). For standalone developer builds only, install FFmpeg 8.1+ with `gfxcapture` and a matching `ffprobe.exe`; choose it in Settings if it is not detected.
@@ -13,4 +13,4 @@ Current release: 1.2.0. See the [changelog](CHANGELOG.md) for current status.
 
 Settings and logs live under `%LOCALAPPDATA%\FRAME`. The installer preserves these and your recordings when upgrading. A standalone build uses the same settings; avoid running two normal copies at once.
 
-Download the installer from [GitHub Releases](https://github.com/valbergProd/Frame/releases/tag/v1.2.0). See [the release workflow](UPDATES.md) for publishing future updates. Physical-device and broader hardware acceptance remain separate from automated tests.
+Download the installer from [GitHub Releases](https://github.com/valbergProd/Frame/releases/tag/v1.2.1). See [the release workflow](UPDATES.md) for publishing future updates. Physical-device and broader hardware acceptance remain separate from automated tests.

@@ -39,6 +39,7 @@ public partial class MainWindow
     }
     void RefreshUpdates()
     {
+        UpdateBadgeRefresh();   // the glowing sidebar note, also before Settings is built
         if (updateStatus == null) return;
         updateStatus.Text = updateMessage;
         if (updateNotesPanel != null) { updateNotesPanel.Visibility = availableUpdate != null ? Visibility.Visible : Visibility.Collapsed; updateNotesHeading!.Text = availableUpdate == null ? "" : "What's new in FRAME " + availableUpdate.Version; updateNotesText!.Text = availableUpdate?.Changelog is { Length: > 0 } c ? c : "See the full release notes for what changed."; }
@@ -76,30 +77,55 @@ public partial class MainWindow
             string directory = Path.Combine(data, "Updates", next.Version.ToString(), Guid.NewGuid().ToString("N"));
             var progress = new Progress<double>(fraction => { if (updateDownload == null) return; updateMessage = $"Downloading FRAME {next.Version} · {fraction:P0}"; RefreshUpdates(); });
             downloadedUpdate = await new AppUpdates(updateClient, UpdateRepository).Download(next, directory, progress, updateDownload.Token);
-            updateMessage = "Update verified. Stop recording, then choose Install update.";
+            updateMessage = "Update verified. Choose Install update: FRAME stops any recording first.";
         }
         catch (OperationCanceledException) { updateMessage = "Download cancelled. You can try again."; }
         catch (Exception e) when (e is HttpRequestException or IOException or UnauthorizedAccessException)
         { updateMessage = "Update download failed. " + e.Message; DiagnosticLog.Warning("updates", updateMessage); }
         finally { updateDownload.Dispose(); updateDownload = null; RefreshUpdates(); }
     }
-    bool UpdateInstallBusy() => engine.Busy || savingReplay || actions.CurrentCount == 0 || ShareExportJob.Busy
-        || Application.Current.Windows.OfType<Window>().Any(w => w is TrimWindow or ShareWindow);
+    // What only the user can finish before an update is installed (null = nothing): an open Trim/Share editor or a running export is their work and is
+    // never closed for them. Recordings are not in this list: Install update stops them itself (Shadow Recording first, then FRAME's normal exit
+    // saves a manual or Advanced capture recording), so the user does not have to stop anything by hand.
+    string? UpdateInstallBlocker() =>
+        Application.Current.Windows.OfType<Window>().Any(w => w is TrimWindow or ShareWindow) ? "Close the Trim or Share window, then choose Install update again."
+        : ShareExportJob.Busy ? "An export is still running. Choose Install update again when it has finished."
+        : null;
+    bool installingUpdate;
+    string? updateHandoffReport; Action? onInstallerStarting;   // diagnostics only (--update-install-test): hand off to the test helper instead of Setup
     async Task InstallUpdate()
     {
-        if (downloadedUpdate == null || availableUpdate == null || quitRequested) return;
-        if (UpdateInstallBusy()) { updateMessage = "Stop recording and close the trim/share editor before installing."; RefreshUpdates(); return; }
+        if (downloadedUpdate == null || availableUpdate == null || quitRequested || installingUpdate) return;
+        if (UpdateInstallBlocker() is { } blocker) { updateMessage = blocker; RefreshUpdates(); QuietDialog.Inform(this, "Install FRAME " + availableUpdate.Version, blocker); return; }
+        var stops = new List<string>();
+        if (engine.Replay) stops.Add("Shadow Recording is stopped first. Moments you have not saved are not kept.");
+        if (engine.State is RecordingState.Recording or RecordingState.Paused) stops.Add("The manual recording is stopped and saved.");
+        if (AdvancedRecording) stops.Add("The Advanced capture recording is stopped and saved.");
         string notes = availableUpdate.Changelog.Length > 700 ? availableUpdate.Changelog[..700].TrimEnd() + "…" : availableUpdate.Changelog;
-        string message = "FRAME will close and open the update installer. Your settings and recordings will be kept." + (notes.Length > 0 ? "\n\nWhat's new:\n" + notes : "");
+        string message = "FRAME will close and open the update installer. Your settings and recordings will be kept."
+            + (stops.Count > 0 ? "\n\n" + string.Join("\n", stops) : "") + (notes.Length > 0 ? "\n\nWhat's new:\n" + notes : "");
         if (!QuietDialog.Confirm(this, "Install FRAME " + availableUpdate.Version, message, "Close and install")) return;
+        installingUpdate = true;
         try
         {
-            if (UpdateInstallBusy() || quitRequested) return;
-            UpdateInstaller.Start(downloadedUpdate, availableUpdate);
-            await Quit();
+            // A save that is in progress finishes first (the action gate), then Shadow Recording is stopped the normal way.
+            updateMessage = engine.Replay ? "Stopping Shadow Recording…" : "Preparing the update…"; RefreshUpdates();
+            await actions.WaitAsync();
+            try { if (engine.Replay && !quitRequested) await ToggleShadow(); }
+            finally { actions.Release(); }
+            if (quitRequested) return;
+            if (UpdateInstallBlocker() is { } late) { updateMessage = late; RefreshUpdates(); return; }   // an editor was opened meanwhile
+            DiagnosticLog.Write("updates", $"Installing FRAME {availableUpdate.Version}: Shadow stopped, state {engine.State}, Advanced recording {AdvancedRecording}");
+            onInstallerStarting?.Invoke();
+            UpdateInstaller.Start(downloadedUpdate, availableUpdate, updateHandoffReport);
+            await Quit();   // finalizes and saves a manual or Advanced capture recording before FRAME closes
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
-        { updateMessage = "Could not start the installer. " + e.Message; RefreshUpdates(); }
+        catch (Exception e)
+        {
+            DiagnosticLog.Warning("updates", "Install update failed: " + e.Message);
+            if (!quitRequested) { updateMessage = "Could not install the update. " + e.Message; RefreshUpdates(); }
+        }
+        finally { installingUpdate = false; }
     }
     async Task ValidateUpdateControls(string report)
     {
@@ -112,7 +138,7 @@ public partial class MainWindow
         Check("During download: check disabled, cancel visible", !checkUpdateButton.IsEnabled && cancelUpdateButton!.Visibility == Visibility.Visible && downloadUpdateButton.Visibility == Visibility.Collapsed);
         updateDownload.Dispose(); updateDownload = null; downloadedUpdate = "diagnostic-only"; RefreshUpdates();
         Check("Verified download exposes install", installUpdateButton!.Visibility == Visibility.Visible && cancelUpdateButton!.Visibility == Visibility.Collapsed);
-        actions.Wait(); Check("In-flight action prevents installation", UpdateInstallBusy()); actions.Release();
+        Check("Recording or a save in progress no longer blocks Install update (it stops them itself); only an open editor or an export does", UpdateInstallBlocker() == null);
         availableUpdate = null; downloadedUpdate = null; RefreshUpdates();
         Check("Reset returns to initial state", checkUpdateButton.IsEnabled && installUpdateButton.Visibility == Visibility.Collapsed);
         await File.WriteAllTextAsync(report, System.Text.Json.JsonSerializer.Serialize(checks, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
