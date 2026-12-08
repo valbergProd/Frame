@@ -165,7 +165,7 @@ public partial class MainWindow
         var page = SettingsPage;
         var scope = MutedText("These settings are for FRAME and Shadow Recording (and manual recording) only, not for Advanced capture. Advanced capture has its own folders, shortcuts and video settings on its page; only the FFmpeg engine is shared.", 11, new Thickness(0, 0, 0, 16)); scope.Tag = "PageNote"; page.Children.Add(scope);
 
-        Section(page, "Hotkeys", "Click a shortcut and press the new key or combination. Esc cancels.");
+        Section(page, "Hotkeys", "Click a shortcut and press the new key or combination, an F key (F1–F12), or a mouse button: the middle button, Mouse 4 or 5, or two mouse buttons together (hold one, press the other). Esc cancels.");
         // Display order only: saving a shadow recording is the primary action, then starting/stopping it, then manual recording; the stored order of
         // settings.Hotkeys is unchanged (Apply writes them back in that order).
         foreach (var h in settings.Hotkeys.Where(h => !QuickCaptureHotkeys.IsQuick(h.Action)).OrderBy( /* the Advanced capture shortcuts are set on the Advanced capture page only (user, 2026-11-28); they stay in settings.Hotkeys, so conflicts are still checked */ h => h.Action switch { "Replay" => 0, "Shadow" => 1, "Record" => 2, "Pause" => 3, _ => 4 }))
@@ -176,7 +176,7 @@ public partial class MainWindow
             var note = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
             button.Click += (_, _) => BeginHotkeyEdit(button, note);
             var cell = new StackPanel(); cell.Children.Add(button); cell.Children.Add(note);
-            Pair(page, title, cell); TooltipPolish.Describe(button, "Click, then press the new key or combination"); hotkeyButtons.Add(button);
+            Pair(page, title, cell); TooltipPolish.Describe(button, "Click, then press the new key or combination, an F key, or a mouse button (middle, Mouse 4 or 5, or two buttons together)"); hotkeyButtons.Add(button);
         }
 
         // Start-up directly below Hotkeys (easy to find), with the game-minimize option as its last item. Same controls, values
@@ -327,6 +327,7 @@ public partial class MainWindow
         {
             hotkeyInputHooked = true;
             PreviewKeyDown += HotkeyEditKeyDown; PreviewKeyUp += HotkeyEditKeyUp;
+            PreviewMouseDown += HotkeyEditMouseDown; PreviewMouseUp += HotkeyEditMouseUp;
             Deactivated += (_, _) => { if (editingHotkey != null) EndHotkeyEdit(); };
         }
         editingHotkey = button; editingNote = note; note.Visibility = Visibility.Collapsed;
@@ -372,10 +373,39 @@ public partial class MainWindow
         if (key == Key.Escape) { EndHotkeyEdit(); return; }
         uint mods = ModifierMask(Keyboard.Modifiers);
         if (IsModifier(key)) { editingHotkey.Content = FormatModifiers(mods) + "…"; return; }
+        ApplyHotkeyChoice(mods, (uint)KeyInterop.VirtualKeyFromKey(key));
+    }
+    // A mouse button while a shortcut field listens: the middle and side buttons (alone or with Ctrl/Alt/Shift/Win), or two buttons together (hold one, press
+    // the other). A plain left click is an ordinary click (it ends the editing, as before); the right or left button alone waits for a second button.
+    void HotkeyEditMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (editingHotkey == null) return;
+        uint vk = e.ChangedButton switch { MouseButton.Left => HotkeyMouse.Left, MouseButton.Right => HotkeyMouse.Right, MouseButton.Middle => HotkeyMouse.Middle, MouseButton.XButton1 => HotkeyMouse.Side1, _ => HotkeyMouse.Side2 };
+        uint held = (vk != HotkeyMouse.Left && e.LeftButton == MouseButtonState.Pressed ? HotkeyMouse.Flag(HotkeyMouse.Left) : 0) | (vk != HotkeyMouse.Right && e.RightButton == MouseButtonState.Pressed ? HotkeyMouse.Flag(HotkeyMouse.Right) : 0)
+            | (vk != HotkeyMouse.Middle && e.MiddleButton == MouseButtonState.Pressed ? HotkeyMouse.Flag(HotkeyMouse.Middle) : 0) | (vk != HotkeyMouse.Side1 && e.XButton1 == MouseButtonState.Pressed ? HotkeyMouse.Flag(HotkeyMouse.Side1) : 0)
+            | (vk != HotkeyMouse.Side2 && e.XButton2 == MouseButtonState.Pressed ? HotkeyMouse.Flag(HotkeyMouse.Side2) : 0);
+        uint mods = ModifierMask(Keyboard.Modifiers);
+        if (vk is HotkeyMouse.Left or HotkeyMouse.Right && held == 0)
+        {
+            if (vk == HotkeyMouse.Left && mods == 0) return;   // an ordinary click
+            e.Handled = true; editingHotkey.Content = FormatModifiers(mods) + HotkeyMouse.Label(vk) + " + …"; return;   // waits for a second button
+        }
+        e.Handled = true;
+        ApplyHotkeyChoice(mods | held, vk);
+    }
+    void HotkeyEditMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (editingHotkey == null || e.ChangedButton == MouseButton.Left && e.RightButton != MouseButtonState.Pressed) return;
+        e.Handled = true;   // no context menu while a field listens
+        if (Mouse.LeftButton != MouseButtonState.Pressed && Mouse.RightButton != MouseButtonState.Pressed && Mouse.MiddleButton != MouseButtonState.Pressed) editingHotkey.Content = "Change key…";
+    }
+    void ApplyHotkeyChoice(uint mods, uint vk)
+    {
+        if (editingHotkey == null) return;
         var button = editingHotkey; var note = editingNote!;
         var original = (Hotkey)button.Tag;
         Hotkey chosen;
-        try { chosen = HotkeyChoice.Create(original.Action, mods, (uint)KeyInterop.VirtualKeyFromKey(key), settings.Hotkeys.Where(h => h.Action != original.Action)); }
+        try { chosen = HotkeyChoice.Create(original.Action, mods, vk, settings.Hotkeys.Where(h => h.Action != original.Action)); }
         catch (ArgumentException error) { note.Text = error.Message; note.Visibility = Visibility.Visible; button.Content = "Change key…"; return; } // keep listening
         EndHotkeyEdit(); // previous hotkeys active again before trying the new one
         try
@@ -398,13 +428,21 @@ public partial class MainWindow
         var previous = settings.Hotkeys.First(h => h.Action == chosen.Action);
         var previousIds = hotkeys.Where(p => p.Value == chosen.Action).Select(p => p.Key).ToArray();
         if (chosen == previous && previousIds.Length > 0) { SettingsStore.Save(configPath, next); settings = next; Notify("Hotkey saved and active: " + FormatHotkey(chosen)); return; }
+        if (MouseHotkeys.Hooked(chosen))
+        {
+            // A mouse shortcut (or F12, which Windows refuses to register) needs no Windows registration: FRAME's own hook watches it (MouseHotkeys).
+            SettingsStore.Save(configPath, next);
+            foreach (int old in previousIds) { Native.UnregisterHotKey(handle, old); hotkeys.Remove(old); }
+            settings = next; UpdateMouseHotkeys();
+            Notify("Hotkey saved and active: " + FormatHotkey(chosen)); return;
+        }
         int id = 1000; while (hotkeys.ContainsKey(id)) id++;
         if (!Native.RegisterHotKey(handle, id, chosen.Modifiers | 0x4000, chosen.Key))
             throw new InvalidOperationException("Hotkey was not changed. Windows could not activate " + FormatHotkey(chosen) + " (error " + System.Runtime.InteropServices.Marshal.GetLastWin32Error() + "). It may be reserved by another application. Try another combination.");
         try { SettingsStore.Save(configPath, next); }
         catch { Native.UnregisterHotKey(handle, id); throw; }
         foreach (int old in previousIds) { Native.UnregisterHotKey(handle, old); hotkeys.Remove(old); }
-        hotkeys[id] = chosen.Action; settings = next;
+        hotkeys[id] = chosen.Action; settings = next; UpdateMouseHotkeys();   // the previous shortcut may have been a mouse one
         Notify("Hotkey saved and active: " + FormatHotkey(chosen));
     }
     Hotkey? CaptureHotkey(Hotkey original, Hotkey[] others, Action<Window, Action<Key, ModifierKeys>>? testDriver = null)

@@ -17,18 +17,19 @@ public partial class MainWindow
 
         var heading = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 26, 0, 10), Background = Brushes.Transparent };
         heading.Children.Add(Themed(new TextBlock { Text = "Quick capture", FontSize = 15, FontWeight = FontWeights.SemiBold }, TextBlock.ForegroundProperty, "Text"));
-        heading.Children.Add(InfoIcon("Quick capture", "FRAME's window hides while it captures and comes back afterwards. Each screenshot is saved as a PNG in the stills folder, copied to the clipboard and opened in the Windows Snipping Tool. Drag and capture video records the dragged area as a video in the videos folder. The box under each button sets a global shortcut that works even when FRAME is in the tray."));
+        heading.Children.Add(InfoIcon("Quick capture", "FRAME's window hides while it captures and comes back afterwards. Each screenshot is saved as a PNG in the stills folder, copied to the clipboard and opened in the Windows Snipping Tool. Drag and copy text reads the text in the dragged area with the text recognition built into Windows and copies it to the clipboard. Drag and capture video records the dragged area as a video in the videos folder. The box under each button sets a global shortcut that works even when FRAME is in the tray."));
         page.Children.Add(heading);
 
-        string[] titles = ["Smart screenshot", "Entire desktop", "Drag and capture still", "Drag and capture video"];
-        string[] notes = ["The frame under the pointer", "All screens at once", "Drag a rectangle", "Drag a rectangle and record"];
+        string[] titles = ["Smart screenshot", "Entire desktop", "Drag and capture still", "Drag and capture video", "Drag and copy text (OCR)"];
+        string[] notes = ["The frame under the pointer", "All screens at once", "Drag a rectangle", "Drag a rectangle and record", "Hold the shortcut and move the mouse"];
         string[] tips = [
             "Highlights the frame under the pointer at once and follows the pointer. Click the left mouse button to capture it; Tab steps to a larger frame (Shift+Tab back) if the first guess is wrong, the arrow keys adjust it, or drag a rectangle of your own (the capture happens when you let go). Esc or the right mouse button cancels.",
             "Captures all screens at once.",
             "Drag a rectangle on the screen with the mouse (it is green while you drag). When you let go, a screenshot of that area is saved, copied to the clipboard and opened in the Snipping Tool. Esc or the right mouse button cancels.",
-            "Drag a rectangle on the screen with the mouse (it is green while you drag). When you let go, recording of that area starts, and the frame turns red and stays visible while it records (it is not part of the video). Click this button again, press its shortcut or click Stop beside the frame to stop. It records on its own, so Shadow Recording and manual recording can run at the same time."];
+            "Drag a rectangle on the screen with the mouse (it is green while you drag). When you let go, recording of that area starts, and the frame turns red and stays visible while it records (it is not part of the video). Click this button again, press its shortcut or click Stop beside the frame to stop. It records on its own, so Shadow Recording and manual recording can run at the same time.",
+            "Hold the shortcut down where the text starts and move the mouse over it (no click needed): a green frame shows the area. Let go of the shortcut and the text in the area is read by the text recognition that is built into Windows (offline, nothing is sent anywhere) and copied to the clipboard. Works on anything that shows text: a web page, a document, a picture, a video. A short press of the shortcut, or a click here, lets you drag a rectangle with the mouse instead. Nothing is saved. Esc cancels."];
         var grid = new Grid();
-        for (int r = 0; r < 4; r++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int r = 0; r < (QuickCaptureHotkeys.Actions.Length + 1) / 2 * 2; r++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition()); grid.ColumnDefinitions.Add(new ColumnDefinition());
         for (int i = 0; i < QuickCaptureHotkeys.Actions.Length; i++)
         {
@@ -46,7 +47,7 @@ public partial class MainWindow
             var key = settings.Hotkeys.First(h => h.Action == action);
             var box = new Button { Content = FormatHotkey(key), Tag = key, FontFamily = new FontFamily("Segoe UI Semibold"), FontSize = 12, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 6, gap, 0), HorizontalContentAlignment = HorizontalAlignment.Center };
             System.Windows.Automation.AutomationProperties.SetName(box, titles[i] + " shortcut. Click, then press the new key.");
-            TooltipPolish.Describe(box, "Click, then press a shortcut for " + titles[i] + " (for example Ctrl+Shift+S or Alt+Å). It works even when FRAME is in the tray. Esc cancels.");
+            TooltipPolish.Describe(box, "Click, then press a shortcut for " + titles[i] + ": a key combination (for example Ctrl+Shift+S or Alt+Å), an F key (F1–F12), or a mouse button over this field (the middle button, Mouse 4 or 5, or two mouse buttons together: hold one, press the other, for example Right + Left). It works even when FRAME is in the tray. Esc cancels.");
             var problem = Themed(new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, gap, 0), Visibility = Visibility.Collapsed }, TextBlock.ForegroundProperty, "Muted");
             box.Click += (_, _) => BeginHotkeyEdit(box, problem);
             var cell = new StackPanel(); cell.Children.Add(box); cell.Children.Add(problem);

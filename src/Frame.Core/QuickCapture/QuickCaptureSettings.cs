@@ -15,14 +15,14 @@ public static class QuickCaptureFolders
 
 public static class QuickCaptureHotkeys
 {
-    public const string Smart = "QuickSmart", Desktop = "QuickDesktop", DragStill = "QuickDragStill", DragVideo = "QuickDragVideo";
+    public const string Smart = "QuickSmart", Desktop = "QuickDesktop", DragStill = "QuickDragStill", DragVideo = "QuickDragVideo", CopyText = "QuickCopyText";
     /// <summary>All Quick capture shortcut actions, in page order.</summary>
-    public static readonly string[] Actions = [Smart, Desktop, DragStill, DragVideo];
+    public static readonly string[] Actions = [Smart, Desktop, DragStill, DragVideo, CopyText];
     /// <summary>Actions that do something in this build (a shortcut for the others is stored, but neither shown nor registered). All four since phase 3.</summary>
-    public static readonly string[] Implemented = [Smart, Desktop, DragStill, DragVideo];
+    public static readonly string[] Implemented = [Smart, Desktop, DragStill, DragVideo, CopyText];
     public static bool IsQuick(string action) => Actions.Contains(action);
     public static Hotkey[] Defaults => [.. Actions.Select(a => new Hotkey(a, 0, 0))];
-    public static string Title(string action) => action switch { Smart => "Smart screenshot", Desktop => "Entire desktop", DragStill => "Drag and capture still", DragVideo => "Drag and capture video", _ => action };
+    public static string Title(string action) => action switch { Smart => "Smart screenshot", Desktop => "Entire desktop", DragStill => "Drag and capture still", DragVideo => "Drag and capture video", CopyText => "Drag and copy text (OCR)", _ => action };
     /// <summary>Adds the Quick capture actions that are missing, as "not set"; every existing binding is kept.</summary>
     public static Hotkey[] WithDefaults(IEnumerable<Hotkey> hotkeys)
     {

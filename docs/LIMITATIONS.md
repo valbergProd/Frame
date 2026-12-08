@@ -44,3 +44,4 @@ Windows startup replay, GIF conversion, click effects, DND integration and third
 
 ## Advanced capture
 Stopping a Drag and capture video while the recorded area has not changed at all is not yet verified. If such a recording does not finish, its files are kept under Settings › Storage › Recovery files.
+Drag and copy text uses the text recognition built into Windows: it reads the languages that have OCR installed in Windows (English is always there), and handwriting, very stylised or very small text and protected video (shown black to every recorder) may not be read.

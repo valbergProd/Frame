@@ -11,7 +11,7 @@ namespace Frame.App;
 // single entry point (Capture shortcut rows, Settings › Hotkeys, notes, diagnostics export).
 public partial class MainWindow
 {
-    static string FormatHotkey(Hotkey key, nint layout = 0) => key.Key == 0 ? "Not set" : FormatModifiers(key.Modifiers) + HotkeyNames.Label(key.Key, layout);
+    static string FormatHotkey(Hotkey key, nint layout = 0) => key.Key == 0 ? "Not set" : FormatModifiers(key.Modifiers) + HotkeyMouse.HeldLabel(key.Modifiers) + (HotkeyMouse.IsMouse(key.Key) ? HotkeyMouse.Label(key.Key) : HotkeyNames.Label(key.Key, layout));
 
     // --render <png> --hotkey-names-test <report.json>: the labels with the installed layouts (read-only: GetKeyboardLayoutList +
     // MapVirtualKeyEx with an explicit layout handle; no layout is loaded, activated or added). Norwegian checks only when a

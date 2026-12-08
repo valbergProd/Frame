@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using F = System.Windows.Forms;
+using D = System.Drawing;
 
 namespace Frame.App;
 
@@ -29,6 +30,7 @@ public partial class MainWindow
                 case QuickCaptureHotkeys.Desktop: await TakeQuickScreenshot(Box.Union(Native.Displays().Select(d => d.Bounds))); break;
                 case QuickCaptureHotkeys.DragStill: await TakeQuickScreenshot(drag: true); break;
                 case QuickCaptureHotkeys.DragVideo: await DragVideoAsync(); break;
+                case QuickCaptureHotkeys.CopyText: { var held = copyTextHeld; copyTextHeld = null; await (held != null ? CopyTextWhileHeld(held) : CopyTextFromArea()); break; }
             }
         }
         catch (Exception e)
@@ -84,6 +86,77 @@ public partial class MainWindow
         return () => { if (wasShown) { bool before = ShowActivated; ShowActivated = wasActive; Show(); ShowActivated = before; if (wasActive) Activate(); } };
     }
     internal string? LastQuickScreenshot { get; private set; }
+
+    // Drag and copy text (OCR), held shortcut: the area starts where the pointer is when the shortcut goes down and follows the pointer while the shortcut is held (a green
+    // frame shows it; no click is needed); when the shortcut is let go, the text in the area is copied. Esc cancels. A short press without moving falls back to dragging a rectangle.
+    Func<bool>? copyTextHeld;
+    async Task CopyTextWhileHeld(Func<bool> held)
+    {
+        var restore = await HideWindowForCapture();
+        Box? area = null;
+        try
+        {
+            var start = F.Cursor.Position; var watch = Stopwatch.StartNew();
+            using (var frame = new RegionFrame())
+            {
+                D.Rectangle Current() { var p = F.Cursor.Position; return D.Rectangle.FromLTRB(Math.Min(start.X, p.X), Math.Min(start.Y, p.Y), Math.Max(start.X, p.X), Math.Max(start.Y, p.Y)); }
+                frame.SetArea(Current(), RegionFrame.Green); frame.Show();
+                while (held() && watch.Elapsed.TotalSeconds < 120)
+                {
+                    if (Native.GetAsyncKeyState(0x1B) < 0) { QuickNote("Copy text cancelled.", false); return; }   // Esc
+                    frame.SetArea(Current(), RegionFrame.Green); await Task.Delay(15);
+                }
+                var r = Current(); frame.Hide();
+                if (r.Width >= 12 && r.Height >= 8) area = new Box(r.X, r.Y, r.Width, r.Height);
+                else if (watch.ElapsedMilliseconds < 600) { restore(); restore = () => { }; await CopyTextFromArea(); return; }   // a short press: drag a rectangle instead
+                else { QuickNote("Move the mouse while you hold the shortcut to mark the text.", false); return; }
+            }
+            await Task.Delay(80);   // the frame has gone
+            await ReadAndCopyText(area);
+        }
+        finally { restore(); }
+    }
+
+    // Drag and copy text (OCR) by click or a short shortcut press: drag a rectangle over anything that shows text (a page, a document, a picture, a video frame); when the mouse is
+    // let go the text in the area is read by Windows' built-in text recognition (offline) and put on the clipboard. Nothing is saved to disk.
+    async Task CopyTextFromArea()
+    {
+        var restore = await HideWindowForCapture();
+        try
+        {
+            var area = RegionPicker.Pick(keepFrame: false)?.Area;   // green while dragging; Esc or the right mouse button cancels
+            if (area == null) return;
+            await Task.Delay(120);   // the picker has gone
+            await ReadAndCopyText(area);
+        }
+        finally { restore(); }
+    }
+
+    async Task ReadAndCopyText(Box area)
+    {
+        {
+            using var picture = Screenshot.Grab(area);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            string text = await TextCapture.Read(picture);
+            DiagnosticLog.Write("quick-capture", $"copy text: {area.Width}x{area.Height} px, {text.Length} characters in {watch.ElapsedMilliseconds} ms ({TextCapture.Language})");
+            LastCopiedText = text;
+            if (text.Length == 0) { QuickNote("No text was found in that area.", false); return; }
+            if (QuickCopyToClipboard) CopyTextToClipboard(text);
+            Notify("Text copied to the clipboard (" + text.Length + " characters).");
+            if (settings.ShowSaveNotifications) { string first = text.Split(Environment.NewLine)[0]; SaveOverlay.Present("Text copied", first.Length > 60 ? first[..60] + "…" : first, true); }
+        }
+    }
+    internal string? LastCopiedText { get; private set; }
+
+    // The clipboard can be held by another program for a moment: a few short retries.
+    static void CopyTextToClipboard(string text)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { System.Windows.Clipboard.SetText(text); return; }
+            catch (System.Runtime.InteropServices.COMException) when (attempt < 5) { Thread.Sleep(60); }
+        }
+    }
 
     // One-time, read-only import of FRAME Advanced Capture's settings (folders and shortcuts). Isolated test runs (--data) never read the real Advanced
     // file: they import only from an explicit --quick-import <file>. Advanced's files are never changed or deleted; the flag is set whatever the result.

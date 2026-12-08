@@ -1,3 +1,8 @@
+# FRAME 1.3.0 · Drag and copy text (OCR) and mouse shortcuts · 8 December 2026
+
+- Shortcuts can be mouse buttons: the middle button, Mouse 4 or 5 (alone or with Ctrl/Alt/Shift/Win), or two mouse buttons together (hold one, press the other); F1–F12 work on their own, including F12.
+- New Quick capture action **Drag and copy text (OCR)**: hold its shortcut and move the mouse over anything that shows text (a page, a document, a picture, a video); when you let go of the shortcut the text is copied to the clipboard, read by the text recognition built into Windows (offline). A short press or a click lets you drag a rectangle instead.
+
 # FRAME 1.2.1 · Install update and update note · 5 December 2026
 
 - Install update now stops Shadow Recording (and saves a running manual or Advanced capture recording) by itself before it installs, instead of asking you to stop it first.

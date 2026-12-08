@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     readonly CaptureAtmosphere atmosphere;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     readonly HotkeyGate hotkeyGate = new();
+    MouseHotkeys? mouseHotkeys;   // mouse-button shortcuts (MouseHotkeys.cs); keyboard shortcuts use RegisterHotKey
     readonly Dictionary<int, string> hotkeys = [];
     readonly SemaphoreSlim actions = new(1);
     Settings settings;
@@ -253,6 +254,20 @@ public partial class MainWindow : Window
         {
             try { await LiveLengthTest(args[lengthTest + 1]); }
             catch (Exception error) { await File.WriteAllTextAsync(args[lengthTest + 1] + ".error.txt", error.ToString()); }
+            await Quit(); return;
+        }
+        int mouseHotkeyTest = Array.IndexOf(args, "--mouse-hotkey-test");
+        if (mouseHotkeyTest >= 0 && args.Contains("--data"))
+        {
+            try { await MouseHotkeyTest(args[mouseHotkeyTest + 1]); }
+            catch (Exception error) { await File.WriteAllTextAsync(args[mouseHotkeyTest + 1] + ".error.txt", error.ToString()); }
+            await Quit(); return;
+        }
+        int copyTextTest = Array.IndexOf(args, "--copy-text-test");
+        if (copyTextTest >= 0 && args.Contains("--data"))
+        {
+            try { await CopyTextTest(args[copyTextTest + 1]); }
+            catch (Exception error) { await File.WriteAllTextAsync(args[copyTextTest + 1] + ".error.txt", error.ToString()); }
             await Quit(); return;
         }
         int quickTest = Array.IndexOf(args, "--quick-capture-test");
@@ -779,29 +794,41 @@ public partial class MainWindow : Window
     void RegisterKeys()
     {
         var handle = new WindowInteropHelper(this).Handle; foreach (int id in hotkeys.Keys) Native.UnregisterHotKey(handle, id); hotkeys.Clear(); int i = 1; var failed = new List<string>();
-        foreach (var key in settings.Hotkeys) { if (key.Key == 0 || (QuickCaptureHotkeys.IsQuick(key.Action) && !QuickCaptureHotkeys.Implemented.Contains(key.Action))) { i++; continue; } /* not set, or a Quick capture function this build does not have yet */ if (Native.RegisterHotKey(handle, i, key.Modifiers | 0x4000, key.Key)) hotkeys[i] = key.Action; else failed.Add(key.Action + " (Windows " + System.Runtime.InteropServices.Marshal.GetLastWin32Error() + ")"); i++; }
+        foreach (var key in settings.Hotkeys) { if (key.Key == 0 || MouseHotkeys.Hooked(key) || (QuickCaptureHotkeys.IsQuick(key.Action) && !QuickCaptureHotkeys.Implemented.Contains(key.Action))) { i++; continue; } /* not set, or a Quick capture function this build does not have yet */ if (Native.RegisterHotKey(handle, i, key.Modifiers | 0x4000, key.Key)) hotkeys[i] = key.Action; else failed.Add(key.Action + " (Windows " + System.Runtime.InteropServices.Marshal.GetLastWin32Error() + ")"); i++; }
+        UpdateMouseHotkeys();
         hotkeyIssue = failed.Count > 0 ? "Hotkeys unavailable: " + string.Join(", ", failed) + ". Windows may have reserved or restricted these combinations." : "";
         if (hotkeyIssue.Length > 0) { Notify(hotkeyIssue); DiagnosticLog.Warning("hotkeys", hotkeyIssue); }
     }
     nint WndProc(nint hwnd, int msg, nint wp, nint lp, ref bool handled)
     {
         if (msg == 0x7E) ScheduleDisplayRefresh(); // WM_DISPLAYCHANGE (also while hidden in the tray): settled re-enumeration, DisplayRecovery.cs
-        if (msg == 0x0312 && !hotkeyCaptureActive && hotkeys.TryGetValue((int)wp, out var action) && hotkeyGate.Accept(action, Environment.TickCount64))
+        if (msg == 0x0312 && !hotkeyCaptureActive && hotkeys.TryGetValue((int)wp, out var action) && hotkeyGate.Accept(action, Environment.TickCount64)) { handled = true; FireHotkey(action); }
+        return 0;
+    }
+    // Mouse-button shortcuts (the hook thread posts here) and only those of actions this build has.
+    void UpdateMouseHotkeys()
+    {
+        mouseHotkeys ??= new MouseHotkeys(action => Dispatcher.BeginInvoke(() => { if (!hotkeyCaptureActive && !quitting && hotkeyGate.Accept(action, Environment.TickCount64)) FireHotkey(action); }), () => hotkeyCaptureActive);
+        mouseHotkeys.Update(settings.Hotkeys.Where(h => !QuickCaptureHotkeys.IsQuick(h.Action) || QuickCaptureHotkeys.Implemented.Contains(h.Action)));
+    }
+    // One shortcut press (keyboard or mouse) after the gate accepted it.
+    void FireHotkey(string action)
+    {
         {
-            handled = true;
-            if (QuickCaptureHotkeys.IsQuick(action)) { Dispatcher.InvokeAsync(async () => { if (!hotkeyCaptureActive) await RunQuick(action); }); return 0; } // Quick capture: own gate, works while FRAME is hidden in the tray
-            if (action == "Replay") { Dispatcher.InvokeAsync(async () => { if (!hotkeyCaptureActive) await RequestSaveReplay(); }); return 0; }
+            if (action == QuickCaptureHotkeys.CopyText && settings.Hotkeys.FirstOrDefault(h => h.Action == action) is { Key: not 0 } held)
+                copyTextHeld = MouseHotkeys.Hooked(held) ? () => mouseHotkeys?.TriggerHeld == true : () => Native.GetAsyncKeyState((int)held.Key) < 0;
+            if (QuickCaptureHotkeys.IsQuick(action)) { Dispatcher.InvokeAsync(async () => { if (!hotkeyCaptureActive) await RunQuick(action); }); return; } // Quick capture: own gate, works while FRAME is hidden in the tray
+            if (action == "Replay") { Dispatcher.InvokeAsync(async () => { if (!hotkeyCaptureActive) await RequestSaveReplay(); }); return; }
             // Open FRAME: never queued behind a running command (Act), so it works during a save, a start or a stop.
-            if (action == "Open") { Dispatcher.InvokeAsync(() => { if (!hotkeyCaptureActive) BringToFront(); }); return 0; }
+            if (action == "Open") { Dispatcher.InvokeAsync(() => { if (!hotkeyCaptureActive) BringToFront(); }); return; }
             // Start/stop Shadow Recording: the same command as the stone and the tray (start through Act, so a press during a
             // save/start is refused with a message; stop is queued and de-duplicated; engine not ready → explained, no start).
-            if (action == "Shadow") { Dispatcher.InvokeAsync(async () => { if (!hotkeyCaptureActive && !quitting) await RequestShadowToggle(); }); return 0; }
+            if (action == "Shadow") { Dispatcher.InvokeAsync(async () => { if (!hotkeyCaptureActive && !quitting) await RequestShadowToggle(); }); return; }
             Dispatcher.InvokeAsync(async () => await Act(async () => {
                 if (hotkeyCaptureActive) return;
                 switch (action) { case "Record": await ToggleRecord(); break; case "Pause": await engine.PauseResume(); break; case "Replay": await SaveShadow(); break; case "Monitors": Restore(); ShowPage(HomePage, "Capture", ""); break; }
             }));
         }
-        return 0;
     }
     // 0.6.0: the floating manual-recording toolbar ("On-screen controls": timer, pause, stop, save in a topmost window) was
     // removed with its setting. Manual recording itself is unchanged: Capture page, hotkeys, tray menu, finalized on Stop/exit.
@@ -848,7 +875,7 @@ public partial class MainWindow : Window
             try
             {
                 atmosphere.Dispose(); gameTracker.Dispose();
-                foreach (int id in hotkeys.Keys) Native.UnregisterHotKey(new WindowInteropHelper(this).Handle, id);
+                foreach (int id in hotkeys.Keys) Native.UnregisterHotKey(new WindowInteropHelper(this).Handle, id); mouseHotkeys?.Dispose();
                 hotkeys.Clear(); tray?.Dispose(); tray = null;
             }
             catch (Exception e) { DiagnosticLog.Error("quit", "UI cleanup failed", e); }

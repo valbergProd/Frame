@@ -46,6 +46,7 @@ public static class Native
     public static Box? WorkArea(nint monitor) { var i = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>(), Device = "" }; return monitor != 0 && GetMonitorInfo(monitor, ref i) ? i.Work.Box : null; }
     public static double Scale(nint monitor) => monitor != 0 && GetDpiForMonitor(monitor, 0 /* MDT_EFFECTIVE_DPI */, out uint dpi, out _) == 0 && dpi > 0 ? dpi / 96d : 1;
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(nint hwnd, int id);
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
     [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
     public static CaptureTarget[] Displays()

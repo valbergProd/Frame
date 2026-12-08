@@ -1,23 +1,21 @@
-# FRAME 1.2.1
+# FRAME 1.3.0
 
-A small update to FRAME 1.2. Your settings, hotkeys and recordings are kept.
+Copy text from anything on the screen, and use mouse buttons as shortcuts. Your settings, hotkeys and recordings are kept.
 
 ## What's new
 
+### New
+- **Drag and copy text (OCR)** in Quick capture: hold its shortcut where the text starts, move the mouse over it (a green frame shows the area) and let go: the text is copied to the clipboard. It works on anything that shows text: web pages, documents, pictures and video. The text is read by the text recognition built into Windows, offline; nothing is sent anywhere. A short press of the shortcut, or a click on the button, lets you drag a rectangle instead.
+- **Mouse buttons as shortcuts**: the middle button or the side buttons (Mouse 4 and 5), alone or with Ctrl, Alt, Shift or Win, or two mouse buttons together (hold one, press the other, for example Right + Left). Click a shortcut field and press the button.
+
 ### Improved
-- **Install update** now stops Shadow Recording by itself (and saves a running manual or Advanced capture recording) before it installs. You no longer have to stop anything first.
-- When a new version is out, a glowing **Update available** note appears above the Settings gear; click it to open the update. In Original GUI the words burn, in Pink mode they come with hearts.
+- F12 can now be used on its own as a shortcut, like F1 to F11.
 
-### Fixed
-- Install update seemed to do nothing while Shadow Recording was running.
-
-To install this update from 1.2.0 or earlier, stop Shadow Recording first, then choose Install update. From 1.2.1 on, FRAME does that for you.
-
-Shadow Recording, manual recording, audio and export behaviour are unchanged.
+Text recognition reads the languages that have OCR installed in Windows (English is always there). Shadow Recording, manual recording, audio and export behaviour are unchanged.
 
 ## Download and install
 
-Download **FRAME-1.2.1-Setup.exe** below and run it. Setup installs FRAME for your Windows account and automatically downloads and verifies FFmpeg recording tools. Internet access is required the first time; there is no separate FFmpeg installation to perform afterward.
+Download **FRAME-1.3.0-Setup.exe** below and run it. Setup installs FRAME for your Windows account and automatically downloads and verifies FFmpeg recording tools. Internet access is required the first time; there is no separate FFmpeg installation to perform afterward.
 
 ## Upgrading
 
