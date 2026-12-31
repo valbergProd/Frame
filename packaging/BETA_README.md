@@ -1,4 +1,4 @@
-# FRAME 1.3.0
+# FRAME 2.0.1
 
 This guide covers installing, using, troubleshooting and removing FRAME.
 
@@ -7,7 +7,7 @@ This guide covers installing, using, troubleshooting and removing FRAME.
 - **Shadow Recording** keeps the last minutes of your screen (1 to 60 minutes, default 5) in the background. When something happens, press a hotkey and those minutes are saved as a video, without having recorded everything.
 - **Manual recording** records from start to stop, with pause and resume.
 - **Advanced capture** takes screenshots (Smart screenshot, Entire desktop, Drag and capture still) and records a dragged area (Drag and capture video), each with its own shortcut, also while Shadow Recording runs.
-- **Shadow library** lists your recordings and clips, with trimming and **Crop for social** (vertical, square or other formats for YouTube Shorts, TikTok and similar; FRAME only creates the file, it never uploads anything).
+- **Library** lists your recordings and clips, with trimming and **Crop for social** (vertical, square or other formats for YouTube Shorts, TikTok and similar; FRAME only creates the file, it never uploads anything).
 - FRAME runs quietly in the system tray, and its hotkeys work while you play.
 
 ## Requirements
@@ -22,7 +22,7 @@ This guide covers installing, using, troubleshooting and removing FRAME.
 
 ## Install
 
-1. Run `FRAME-1.3.0-Setup.exe`.
+1. Run `FRAME-2.0.1-Setup.exe`.
 2. Windows SmartScreen may warn that the app is not recognized, because the installer is not code-signed. Choose **More info**, then **Run anyway**, if you received the file from the FRAME team.
 3. Follow the wizard. FRAME installs for your Windows account only (no administrator rights) into `%LOCALAPPDATA%\Programs\FRAME`. You can add a desktop shortcut and start FRAME at the end.
 4. Setup prepares FFmpeg automatically with download progress and checksum verification. If preparation fails, check the connection and free disk space, then retry. Nothing else needs installing after setup.
@@ -39,7 +39,7 @@ This guide covers installing, using, troubleshooting and removing FRAME.
 | Change hotkeys | *Change hotkey* on the Capture page, or Settings › Hotkeys: click a shortcut, press the new combination (Esc cancels). Combinations already used by FRAME, Windows or another app are refused with a short explanation. |
 | Where recordings go | `Videos\FRAME` by default. *Choose capture folder* / *View capture folder* are on the Capture page and in Settings › Storage. Trimmed clips go to `Trimmed Clips` inside that folder. |
 | Advanced capture | Smart screenshot, Entire desktop, Drag and capture still and Drag and capture video, each with its own shortcut on that page. Screenshots go to `Videos\FRAME\Advanced\Stills`, videos to `Videos\FRAME\Advanced`. A dragged video is saved with a right click inside the red frame or Enter; Esc discards it. |
-| Shadow library | Thumbnails, search, sort and filter. *Trim* opens the editor; *Crop for social* creates a formatted copy; the ••• menu has Play, Show in folder, Copy file path, Rename and Delete (to the Recycle Bin). |
+| Library | Thumbnails, search, sort and filter. *Trim* opens the editor; *Crop for social* creates a formatted copy; the ••• menu has Play, Show in folder, Copy file path, Rename and Delete (to the Recycle Bin). |
 | Start with Windows | Settings › Start-up (then *Apply settings*, at the top right of Settings). |
 
 Settings that need *Apply settings* show the button at the top right of the Settings page as soon as you change something. Hotkeys, the capture folder and *Minimize FRAME when a game starts* save immediately.

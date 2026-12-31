@@ -1,28 +1,22 @@
-# FRAME 1.3.0
+# FRAME 2.0.1
 
-Copy text from anything on the screen, and use mouse buttons as shortcuts. Your settings, hotkeys and recordings are kept.
+FRAME 2.0.1 adds mono recording, moment markers, a searchable library and tools for recovering unfinished recordings. This release includes all changes since 1.3.0.
 
-## What's new
+## Sound in both ears
+- If your voice plays in only one ear, open Settings > Recording, set Microphone channels to Mono and keep Desktop channels on Stereo. Save any replay you want to keep before applying changes, as Shadow restarts its buffer.
+- Advanced capture has its own channel setting. Stereo remains the default.
+- For separate desktop and microphone tracks, enable both audio sources and Separate audio, then start a manual recording with Shadow off. The file also includes a playback mix.
 
-### New
-- **Drag and copy text (OCR)** in Quick capture: hold its shortcut where the text starts, move the mouse over it (a green frame shows the area) and let go: the text is copied to the clipboard. It works on anything that shows text: web pages, documents, pictures and video. The text is read by the text recognition built into Windows, offline; nothing is sent anywhere. A short press of the shortcut, or a click on the button, lets you drag a rectangle instead.
-- **Mouse buttons as shortcuts**: the middle button or the side buttons (Mouse 4 and 5), alone or with Ctrl, Alt, Shift or Win, or two mouse buttons together (hold one, press the other, for example Right + Left). Click a shortcut field and press the button.
+## Capture and edit highlights
+- Mark moments during manual recording. Open Trim > Highlights to adjust suggested clips, merge overlaps and save a reel or individual clips.
+- Combine videos, adjust track levels, set a maximum file size or cover a fixed area with a privacy mask. Check the entire export before sharing.
+- Shadow shows how much replay time is available. Optional Save before + after adds 5, 10, 15 or 30 seconds after the shortcut.
+- Save recording profiles. Use Recording check to test audio levels and play a short sample.
 
-### Improved
-- F12 can now be used on its own as a shortcut, like F1 to F11.
+## Find and recover recordings
+- Search by name, game or tag. Use favorites, filters, silent previews and bulk actions. Include Advanced folders if you choose.
+- Recovery Center lets you review available intervals and save a verified copy. Raw footage can include pauses or earlier screen activity. Check your saved copy before cleaning up originals.
+- Improved save feedback, export safety and handling of interrupted recordings.
 
-Text recognition reads the languages that have OCR installed in Windows (English is always there). Shadow Recording, manual recording, audio and export behaviour are unchanged.
-
-## Download and install
-
-Download **FRAME-1.3.0-Setup.exe** below and run it. Setup installs FRAME for your Windows account and automatically downloads and verifies FFmpeg recording tools. Internet access is required the first time; there is no separate FFmpeg installation to perform afterward.
-
-## Upgrading
-
-Quit FRAME before running Setup. Your settings, hotkeys and saved recordings are preserved. Installations with in-app updates can find this release under Settings > General > Check for updates.
-
-## Requirements and notes
-
-Windows 10 version 2004 or later, or Windows 11, x64. The .NET runtime is included. The installer is currently unsigned, so Windows SmartScreen may show a warning. Validation was performed on an NVIDIA Windows PC; broader hardware and clean-machine testing remain ongoing.
-
-No telemetry or automatic recording uploads. Report issues at https://github.com/valbergProd/Frame/issues.
+## Install
+Download FRAME-2.0.1-Setup.exe below. Close FRAME and run Setup. Your settings and recordings are kept. Requires Windows 10 version 2004 or later, or Windows 11, x64. Setup includes the .NET runtime and downloads and verifies FFmpeg if needed. The installer is unsigned, so Windows SmartScreen may show a warning.
