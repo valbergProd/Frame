@@ -123,6 +123,9 @@ public partial class MainWindow
         var encoder = Choice(names, settings.AdvancedEncoder == "auto" ? 0 : Array.IndexOf(ids, settings.AdvancedEncoder) + 1); Pair(body, "Video encoder", encoder, "Automatic picks the best one FRAME found");
         encoder.SelectionChanged += (_, _) => SaveAdvancedSetting(s => s.AdvancedEncoder = encoder.SelectedIndex <= 0 ? "auto" : ids[encoder.SelectedIndex - 1]);
         var cursor = Toggle("Include mouse cursor in video", settings.AdvancedCursor); cursor.Click += (_, _) => SaveAdvancedSetting(s => s.AdvancedCursor = cursor.IsChecked == true);
+        var channels = ChannelChoice("Advanced desktop channels", settings.AdvancedMono);
+        Pair(body, "Desktop channels", channels, "Choose Mono for sound in both ears when only one channel has audio.");
+        channels.SelectionChanged += (_, _) => SaveAdvancedSetting(s => s.AdvancedMono = channels.SelectedIndex == 1);
         var mute = Toggle("Mute audio", !settings.AdvancedRecordAudio); mute.Click += (_, _) => SaveAdvancedSetting(s => s.AdvancedRecordAudio = mute.IsChecked != true);
         TooltipPolish.Describe(mute, "Videos include the sound you hear (the Windows default playback device) unless this is ticked. The microphone is never recorded.");
         var options = new StackPanel(); options.Children.Add(cursor); options.Children.Add(mute); Pair(body, "Capture", options);

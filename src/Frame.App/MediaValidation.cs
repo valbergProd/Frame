@@ -83,6 +83,24 @@ public static class MediaValidation
             await Backend.Verify(exe, kept); return new { kept, verified = true };
         });
         await Test("Reject empty video instead of marking saved", async () => { string f = Path.Combine(root, "empty.mp4"); await File.WriteAllTextAsync(f, ""); try { await Backend.Verify(exe, f); } catch (IOException) { return "Empty output rejected"; } throw new Exception("Empty output accepted"); });
+        await Test("Reject a truncated fallback export when a middle segment is unreadable", async () =>
+        {
+            var damaged = new CapturePipeline(exe, settings, new("libx264", "CPU", false, false), [], root, "Damaged");
+            damaged.Segments.AddRange(p.Segments);
+            string corrupt = Path.Combine(damaged.Folder, "damaged.mkv");
+            await File.WriteAllTextAsync(corrupt, "invalid synthetic media");
+            damaged.Segments[2] = damaged.Segments[2] with { Path = corrupt };
+            int before = Directory.GetFiles(settings.OutputDirectory, "*.mp4").Length;
+            try { await MediaExport.Export(exe, settings, damaged, [new(0, 4)], "Must-not-publish"); }
+            catch (IOException)
+            {
+                if (Directory.GetFiles(settings.OutputDirectory, "*.mp4").Length != before || !File.Exists(corrupt))
+                    throw new IOException("Failed export changed output or source files.");
+                return "Truncated video rejected before publication";
+            }
+            finally { await damaged.DisposeAsync(); }
+            throw new Exception("Truncated video accepted");
+        });
         await Test("Missing replay footage rejects export and preserves originals", async () => {
             int count = Directory.GetFiles(settings.OutputDirectory, "*.mp4").Length;
             var removed = p.Segments[2]; p.Segments.RemoveAt(2);
@@ -148,6 +166,32 @@ public static class MediaValidation
         string original = File.Exists(clip) ? Hash(clip) : "";
         var shareEncoder = (await Backend.Probe(exe)).FirstOrDefault(e => e.Id.StartsWith("h264_") && e.Hardware) ?? new("libx264", "CPU", false, false);
         var noProgress = new Progress<(ExportStage, double)>(_ => { });
+        await Test("Save As: preserve existing sibling, reject unconfirmed overwrite and respect cancellation", async () =>
+        {
+            string dir = Path.Combine(shareDir, "ownership"); Directory.CreateDirectory(dir);
+            string sibling = Path.Combine(dir, ".demo.partial.mp4"), target = Path.Combine(dir, "demo.mp4");
+            File.Copy(clip, sibling);
+            var request = new ExportRequest(sibling, await ShareExportJob.Probe(exe, sibling), 0, 0, 0, Framing.Original, .5, .5, ExportQuality.High, 0, true, dir);
+            Task<string> Save(bool replace, CancellationToken token) => ShareExportJob.Run(exe, request, shareEncoder, "demo", noProgress, token, target, replace);
+            try { await Save(false, new CancellationToken(true)); throw new Exception("Ignored cancellation"); } catch (OperationCanceledException) { }
+            if (Hash(sibling) != original || File.Exists(target)) throw new Exception("Cancelled save changed files");
+            await File.WriteAllTextAsync(target, "keep");
+            try { await Save(false, default); throw new Exception("Unconfirmed replacement"); } catch (IOException) { }
+            if (File.ReadAllText(target) != "keep") throw new Exception("Target changed");
+            await Save(true, default);
+            await Backend.Verify(exe, target);
+            if (Hash(sibling) != original || Directory.GetFiles(dir).Length != 2) throw new Exception("Sibling lost or temporary file left");
+            return "Source, sibling and target protected";
+        });
+        await Test("Clipboard retries tolerate busy clipboard and report persistent failure", async () =>
+        {
+            int calls = 0;
+            await Screenshot.CopyWithRetry(() => { if (++calls < 3) throw new System.Runtime.InteropServices.COMException(); });
+            if (calls != 3) throw new Exception("Incorrect retry count");
+            try { await Screenshot.CopyWithRetry(() => throw new System.Runtime.InteropServices.COMException()); }
+            catch (System.Runtime.InteropServices.COMException) { return "Persistent failure surfaced"; }
+            throw new Exception("Clipboard error suppressed");
+        });
         async Task<object?> ShareCheck(SharePreset preset, Framing framing, int aspectW, int aspectH, int side, int width, int height, bool copy, TimeRange? range = null, Encoder? encoder = null)
         {
             var info = await ShareExportJob.Probe(exe, clip);

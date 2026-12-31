@@ -73,7 +73,7 @@ public partial class MainWindow
 
             // Replay length 15 min while recording: labels follow, nothing moves.
             CommitHistory(900); await Task.Delay(200); states["length-15min"] = Snapshot();
-            Check("Replay length 15 min kept while recording (slider, labels, settings file)", HistorySlider.Seconds == 900 && settings.ReplaySeconds == 900 && SettingsStore.Load(configPath).ReplaySeconds == 900 && ReplaySaveTitle.Text == "Save last 15 minutes" && SaveHotkeyLabel.Text == "Hotkey for saving the 15 minutes", new { HistorySlider.Seconds, ReplaySaveTitle.Text, label = SaveHotkeyLabel.Text });
+            Check("Replay length 15 min kept while recording (slider, labels, settings file)", HistorySlider.Seconds == 900 && settings.ReplaySeconds == 900 && SettingsStore.Load(configPath).ReplaySeconds == 900 && ReplaySaveTitle.Text.StartsWith("Save ") && ReplayInfo.Text.Contains("15:00 target") && SaveHotkeyLabel.Text == "Hotkey for saving the 15 minutes", new { HistorySlider.Seconds, ReplaySaveTitle.Text, label = SaveHotkeyLabel.Text });
 
             // Level 2: manual recording (re-encoded export), with Pause shown in the record row.
             await Act(ToggleRecord); await Task.Delay(500); states["manual"] = Snapshot(); bool pauseShown = PauseButton.Visibility == Visibility.Visible;
@@ -83,9 +83,9 @@ public partial class MainWindow
 
             // Audio interruption: the note appears in its reserved slot.
             lock (created) created.Last(s => s.Kind == AudioSourceKind.Desktop && !s.Disposed).Fail(new COMException("Device invalidated (test).", unchecked((int)0x88890004)));
-            bool noted = await WaitFor(() => ReplayInfo.Visibility == Visibility.Visible && ReplayInfo.Text.Length > 0, 8); if (noted) states["audio-note"] = Snapshot();
+            bool noted = await WaitFor(() => ReplayInfo.Visibility == Visibility.Visible && ReplayInfo.Text.Contains("interrupted"), 8); if (noted) states["audio-note"] = Snapshot();
             Check("Audio interruption note is shown in the reserved slot", noted, ReplayInfo.Text);
-            await WaitFor(() => ReplayInfo.Visibility != Visibility.Visible, 10);
+            await WaitFor(() => !ReplayInfo.Text.Contains("interrupted"), 10);
 
             // Stop: ring while stopping, grey after.
             var stopping = RequestShadowToggle(); bool sawStopping = await WaitFor(() => stopRequested || shadowTransition, 2); string stoppingDot = ShadowDotState; if (sawStopping) states["stopping"] = Snapshot();

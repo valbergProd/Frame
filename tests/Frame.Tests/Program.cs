@@ -27,10 +27,116 @@ void RedactionCheck()
 string folder = Path.Combine(Environment.CurrentDirectory, "work", "FrameTests-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(folder);
 try
 {
+    Test("Normalize Save As before confirming the exact target", () =>
+    {
+        Assert(Files.VideoTarget(Path.Combine(folder, "clip.mov")) == Path.Combine(folder, "clip.mov.mp4"));
+        Assert(Files.VideoTarget(Path.Combine(folder, "clip.MP4")) == Path.Combine(folder, "clip.MP4"));
+    });
+    Test("Concurrent video publications preserve each job and unrelated siblings", () =>
+    {
+        string dir = Path.Combine(folder, "jobs"); Directory.CreateDirectory(dir);
+        string sibling = Path.Combine(dir, ".demo.partial.mp4"); File.WriteAllText(sibling, "untouched");
+        string[] outputs = new string[12];
+        Parallel.For(0, outputs.Length, i =>
+        {
+            string temp = Files.ReservePartial(dir);
+            File.WriteAllText(temp, i.ToString());
+            outputs[i] = Files.PublishVideo(temp, "demo");
+        });
+        Assert(outputs.Distinct().Count() == outputs.Length);
+        Assert(outputs.Select(File.ReadAllText).SequenceEqual(Enumerable.Range(0, outputs.Length).Select(i => i.ToString())));
+        Assert(File.ReadAllText(sibling) == "untouched" && Directory.GetFiles(dir).Length == outputs.Length + 1);
+    });
+    Test("Replay labels distinguish off, warm-up, under one second, capped and saving", () =>
+    {
+        Assert(CaptureFeedback.SaveLabel(false, false, 0, 300, "5 minutes") == "Save last 5 minutes");
+        Assert(CaptureFeedback.SaveLabel(false, true, 0, 300, "") == "Waiting for video");
+        Assert(CaptureFeedback.SaveLabel(false, true, .7, 300, "") == "Save < 1s");
+        Assert(CaptureFeedback.SaveLabel(false, true, 38.99, 300, "") == "Save 0:38");
+        Assert(CaptureFeedback.SaveLabel(false, true, 400, 300, "") == "Save 5:00");
+        Assert(CaptureFeedback.SaveLabel(true, true, 20, 300, "") == "Saving…");
+    });
+    Test("History hint reports short buffer, disk budget, full hour and interruption", () =>
+    {
+        Assert(CaptureFeedback.Hint(true, 38, 300, false, null).Contains("0:38 available  /  5:00 target"));
+        Assert(CaptureFeedback.Hint(true, 22, 300, true, null).Contains("disk budget"));
+        Assert(CaptureFeedback.Clock(3600) == "60:00");
+        Assert(CaptureFeedback.Hint(true, 0, 300, true, "Gap") == "Gap");
+    });
+    Test("Disk estimates include audio, streams, reservations and floor", () =>
+    {
+        double rate = CaptureFeedback.ByteRate(20, false, 2);
+        Assert(rate == 5000000 && CaptureFeedback.ByteRate(20, true, 2) > rate);
+        Assert(CaptureFeedback.Seconds(512L * 1024 * 1024, rate, 0) == 0);
+        Assert(CaptureFeedback.Seconds(512L * 1024 * 1024 + 310000000, rate, 10000000) == 60);
+        Assert(CaptureFeedback.Seconds(1, rate, 50000) == 0);
+        Assert(CaptureFeedback.Remaining(3781) == "1 h 03 min");
+    });
+    Test("Mono centers left-only and right-only audio without clipping", () =>
+    {
+        float[] pcm = [1,0,0,-1,.75f,.75f,-1,1,0,0];
+        AudioChannels.Center(pcm);
+        Assert(pcm.SequenceEqual(new float[] { .5f,.5f,-.5f,-.5f,.75f,.75f,0,0,0,0 }));
+        Throws(() => AudioChannels.Center(new float[3]));
+    });
+    Test("Only enabled sources determine the mixed channel count", () =>
+    {
+        var s = new Settings { DesktopMono = true, DesktopAudio = true, Microphone = false };
+        Assert(s.MonoMix);
+        s.Microphone = true; Assert(!s.MonoMix);
+        s.MicrophoneMono = true; Assert(s.MonoMix);
+        s.DesktopAudio = false; s.DesktopMono = false; Assert(s.MonoMix);
+        s.Microphone = false; Assert(!s.MonoMix);
+    });
+    Test("Legacy settings keep stereo and new preferences roundtrip independently", () =>
+    {
+        var file = Path.Combine(folder,"channel-settings.json");
+        File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(new { OutputDirectory = folder }));
+        var s = SettingsStore.Load(file); Assert(!s.MicrophoneMono && !s.DesktopMono && !s.AdvancedMono);
+        s.MicrophoneMono = true; s.AdvancedMono = true; SettingsStore.Save(file,s);
+        var saved = SettingsStore.Load(file);
+        Assert(saved.MicrophoneMono && !saved.DesktopMono && saved.AdvancedMono && saved.ForVideo(true).MonoMix && !saved.ForVideo(false).MonoMix);
+        saved.AdvancedMono = false; Assert(!CaptureSettings.Differ(s,saved));
+        saved.DesktopMono = true; Assert(CaptureSettings.Differ(s,saved));
+    });
+    Test("Moment windows clamp and merge adjacent intervals", () =>
+        Assert(MomentWindows.Suggest([9, 5, 1, 2, 2, double.NaN, -3], 10, 2, 2).SequenceEqual([new TimeRange(0,10)])));
+    Test("Moment windows preserve separate highlights", () =>
+        Assert(MomentWindows.Suggest([10, 60, 90], 100, 5, 3).SequenceEqual([new TimeRange(5,13),new TimeRange(55,63),new TimeRange(85,93)])));
+    Test("Invalid marker windows rejected", () => { Throws(() => MomentWindows.Suggest([1],3,-1,2)); Throws(() => MomentWindows.Suggest([1],3,0,0)); });
+    Test("Recovery intervals exclude gaps and pauses", () =>
+        Assert(RecoveryCatalog.Intersect([new(2,4),new(6,10)], [new(1,3),new(3.5,8)]).SequenceEqual([new TimeRange(2,3),new TimeRange(3.5,4),new TimeRange(6,8)])));
+    Test("Recovery clock roundtrip beyond 24h", () => Assert(RecoveryCatalog.TryTime(RecoveryCatalog.Clock(100000.125),out double seconds) && seconds == 100000.125));
+    Test("Recovery rejects traversal and invalid timestamps", () =>
+        Assert(!RecoveryCatalog.Part("../part-00000001.mkv") && !RecoveryCatalog.TryTime("12:70",out _) && !RecoveryCatalog.TryTime("Infinity",out _)));
+    Test("Recovery does not infer missing journal fields", () =>
+    {
+        string dir = Directory.CreateDirectory(Path.Combine(folder,"20261010-103000-11223344","Capture-1")).FullName;
+        File.WriteAllText(Path.Combine(dir,"part-00000001.mkv"),"data");
+        File.WriteAllText(Path.Combine(dir,"segments.csv"),"part-00000001.mkv,0,6");
+        File.WriteAllText(Path.Combine(dir,"..","recording.json"),"""{"ranges":[{"Label":"Capture-1","Ranges":[{"End":5}],"Open":-1}]}""");
+        Assert(RecoveryCatalog.Read(dir).Recorded.Length == 0);
+    });
+    Test("New capture options remain opt-in and persist", () =>
+    {
+        var s = new Settings { OutputDirectory = folder }; Assert(!s.SeparateAudio && s.AfterSeconds == 0);
+        s.SeparateAudio = true; s.AfterSeconds = 10;
+        string path = Path.Combine(folder,"tracks.json"); SettingsStore.Save(path,s);
+        var saved = SettingsStore.Load(path); Assert(saved.SeparateAudio && saved.AfterSeconds == 10 && saved.Hotkeys.Single(h => h.Action == "Moment").Key == 0);
+    });
+    Test("Old settings gain exactly one unassigned last capture shortcut", () =>
+    {
+        var s = new Settings { OutputDirectory = folder };
+        s.Hotkeys = s.Hotkeys.Where(h => h.Action != "Latest").ToArray();
+        string file = Path.Combine(folder, "without-latest.json"); SettingsStore.Save(file, s);
+        var next = SettingsStore.Load(file);
+        Assert(next.Hotkeys.Single(h => h.Action == "Latest").Key == 0);
+        Assert(next.Hotkeys.Where(h => h.Action != "Latest").SequenceEqual(s.Hotkeys));
+    });
     UpdateTests.Run(Test, Assert, Throws, folder);
     QuickCaptureTests.Run(Test, Assert, Throws, folder);
 
-    Test("Legacy screenshot shortcut is removed without altering other bindings", () => { var path = Path.Combine(folder, "legacy-shortcuts.json"); var s = new Settings { OutputDirectory = folder, Hotkeys = [new("Replay", 1, 0x5A), new("Screenshot", 6, 0x43), new("Record", 6, 0x52)] }; SettingsStore.Save(path, s); var loaded = SettingsStore.Load(path); Assert(loaded.Hotkeys.Where(h => h.Action is not ("Open" or "Shadow") && !QuickCaptureHotkeys.IsQuick(h.Action)).SequenceEqual(s.Hotkeys.Where(h => h.Action != "Screenshot")) && loaded.OutputDirectory == folder); Assert(new Settings().Hotkeys.All(h => h.Action != "Screenshot")); });
+    Test("Legacy screenshot shortcut is removed without altering other bindings", () => { var path = Path.Combine(folder, "legacy-shortcuts.json"); var s = new Settings { OutputDirectory = folder, Hotkeys = [new("Replay", 1, 0x5A), new("Screenshot", 6, 0x43), new("Record", 6, 0x52)] }; SettingsStore.Save(path, s); var loaded = SettingsStore.Load(path); Assert(loaded.Hotkeys.Where(h => h.Action is not ("Open" or "Shadow" or "Latest" or "Moment") && !QuickCaptureHotkeys.IsQuick(h.Action)).SequenceEqual(s.Hotkeys.Where(h => h.Action != "Screenshot")) && loaded.OutputDirectory == folder); Assert(new Settings().Hotkeys.All(h => h.Action != "Screenshot")); });
     Test("Open hotkey: new settings default to Ctrl+Alt+F; older files gain it, keeping Alt+Z and every other binding", () => { Assert(new Settings().Hotkeys.Contains(new Hotkey("Open", 3, 0x46))); var path = Path.Combine(folder, "pre-open.json"); var s = new Settings { OutputDirectory = folder, Hotkeys = [new("Record", 6, 0x52), new("Pause", 6, 0x50), new("Replay", 1, 0x5A), new("Monitors", 6, 0x4D)] }; SettingsStore.Save(path, s); var loaded = SettingsStore.Load(path); Assert(loaded.Hotkeys.Take(4).SequenceEqual(s.Hotkeys) && loaded.Hotkeys[4] == new Hotkey("Open", 3, 0x46)); SettingsStore.Save(path, loaded); Assert(SettingsStore.Load(path).Hotkeys.Count(h => h.Action == "Open") == 1); });
     Test("Open hotkey migration never steals a combination: Ctrl+Alt+F already used -> Open is 'not set'", () => { var path = Path.Combine(folder, "open-conflict.json"); SettingsStore.Save(path, new Settings { OutputDirectory = folder, Hotkeys = [new("Replay", 3, 0x46), new("Record", 6, 0x52)] }); var loaded = SettingsStore.Load(path); Assert(loaded.Hotkeys.Single(h => h.Action == "Replay") == new Hotkey("Replay", 3, 0x46) && loaded.Hotkeys.Single(h => h.Action == "Open") == new Hotkey("Open", 0, 0)); });
     Test("Unset hotkeys never count as duplicates; Ctrl+Alt+F is an allowed choice, not when taken", () => { new Settings { OutputDirectory = folder, Hotkeys = [new("Open", 0, 0), new("Monitors", 0, 0), new("Replay", 1, 0x5A)] }.Validate(); Assert(HotkeyChoice.Create("Open", 3, 0x46, [new Hotkey("Replay", 1, 0x5A), new Hotkey("Monitors", 0, 0)]) == new Hotkey("Open", 3, 0x46)); Throws(() => HotkeyChoice.Create("Open", 1, 0x5A, [new Hotkey("Replay", 1, 0x5A)])); });    double[] Aac(double from, int count) => Enumerable.Range(0, count).Select(i => Math.Round(from + i * MediaContinuity.AacFrame, 3)).ToArray(); // Matroska ms rounding
@@ -82,7 +188,7 @@ try
     Test("Paused session can finalize", () => { var m = new StateMachine(); m.Move(RecordingState.Starting); m.Move(RecordingState.Recording); m.Move(RecordingState.Paused); m.Move(RecordingState.Finalizing); });
     Test("Hotkey repeat suppressed", () => { var g = new HotkeyGate(); Assert(g.Accept("Record", 1000)); Assert(!g.Accept("Record", 1100)); Assert(g.Accept("Pause", 1100)); Assert(g.Accept("Record", 1400)); });
     Test("Atomic unique filenames", () => { var paths = new System.Collections.Concurrent.ConcurrentBag<string>(); Parallel.For(0, 30, _ => paths.Add(Files.Reserve(folder, "capture", "mp4"))); Assert(paths.Distinct().Count() == 30); });
-    Test("Settings roundtrip preserves monitor and shortcuts", () => { var s = new Settings { OutputDirectory = folder, SelectedDisplays = ["DISPLAY1", "DISPLAY2"], Fps = 120 }; string p = Path.Combine(folder, "config.json"); SettingsStore.Save(p, s); var actual = SettingsStore.Load(p); Assert(actual.SelectedDisplays.SequenceEqual(s.SelectedDisplays) && actual.Fps == 120 && actual.Hotkeys.Length == 6 + QuickCaptureHotkeys.Actions.Length && actual.Hotkeys.Any(h => h.Action == "Open") && actual.Hotkeys.Any(h => h.Action == "Shadow")); });
+    Test("Settings roundtrip preserves monitor and shortcuts", () => { var s = new Settings { OutputDirectory = folder, SelectedDisplays = ["DISPLAY1", "DISPLAY2"], Fps = 120 }; string p = Path.Combine(folder, "config.json"); SettingsStore.Save(p, s); var actual = SettingsStore.Load(p); Assert(actual.SelectedDisplays.SequenceEqual(s.SelectedDisplays) && actual.Fps == 120 && actual.Hotkeys.Length == 8 + QuickCaptureHotkeys.Actions.Length && actual.Hotkeys.Any(h => h.Action == "Open") && actual.Hotkeys.Any(h => h.Action == "Shadow")); });
     Test("Invalid settings cannot replace last valid settings", () => { string p = Path.Combine(folder, "safe.json"); var s = new Settings { OutputDirectory = folder }; SettingsStore.Save(p, s); s.Fps = 0; Throws(() => SettingsStore.Save(p, s)); Assert(SettingsStore.Load(p).Fps == 60); });
     Test("Corrupt settings reported", () => { string p = Path.Combine(folder, "bad.json"); File.WriteAllText(p, "{"); Throws(() => SettingsStore.Load(p)); });
     Test("Duplicate hotkeys rejected", () => Throws(() => new Settings { Hotkeys = [new("A", 6, 82), new("B", 6, 82)] }.Validate()));

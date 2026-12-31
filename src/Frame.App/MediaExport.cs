@@ -106,7 +106,7 @@ public static partial class MediaExport
         bool wantHead = NeedsHead(settings, body[0], cut);
         bool usePrepared = wantHead && prepared != null && Math.Abs(prepared.Start - r.Start) < 1e-6 && prepared.First.Path == body[0].Path;
         var dir = usePrepared ? prepared!.Dir : Path.Combine(p.Folder, "export-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
-        string? output = null, partial = null;
+        string? partial = null;
         try
         {
             var pieces = await Pieces(exe, body);
@@ -132,7 +132,7 @@ public static partial class MediaExport
             var audio = p.HasAudio ? await ReplayAudio(exe, p, body, dir, sourceStart, window.NeedsTail) : null;
             Stage("prepare"); progress?.Invoke(.65, "Writing the file");
             // Written beside the final file (same folder: the commit is a rename, never a copy across drives).
-            output = Files.Reserve(settings.OutputDirectory, label, "mp4"); partial = output + ".partial.mp4";
+            partial = Files.ReservePartial(settings.OutputDirectory);
             foreach (bool fast in new[] { true, false })
             {
                 var list = Path.Combine(dir, fast ? "copy-fast.txt" : "copy.txt"); await File.WriteAllLinesAsync(list, ConcatList(pieces, fast, dir));
@@ -159,9 +159,8 @@ public static partial class MediaExport
                     : fast && join.Text.Trim().Length > 0 ? "FFmpeg warned: " + join.Text.Trim().Split('\n')[0]
                     : await FileProblem(exe, partial, expected, settings.Fps, p.HasAudio, fast ? 1.5 / settings.Fps + .005 : .25);
                 Stage("check");
-                if (problem == null) { File.Move(partial, output, true); return (output, null, string.Join(", ", stages) + (fast ? "" : " (safe copy)")); }
+                if (problem == null) { string output = Files.PublishVideo(partial, label); partial = null; return (output, null, string.Join(", ", stages) + (fast ? "" : " (safe copy)")); }
                 DiagnosticLog.Warning("replay-save", $"{label}: {(fast ? "fast" : "safe")} copy rejected: {problem}");
-                TryDelete(partial);
                 if (!fast) return (null, problem, string.Join(", ", stages));
             }
             return (null, "copy failed", string.Join(", ", stages));
@@ -169,7 +168,6 @@ public static partial class MediaExport
         finally
         {
             if (partial != null) TryDelete(partial);
-            if (output != null && File.Exists(output) && new FileInfo(output).Length == 0) TryDelete(output);
             try { Directory.Delete(dir, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
     }
@@ -355,12 +353,31 @@ public static partial class MediaExport
             var joined = await Join(exe, dir, lines, "joined-" + chunks.Count) ?? throw new IOException("Export failed: the recorded segments could not be joined. Original segments retained.");
             var chunk = Path.Combine(dir, "trim-" + chunks.Count + ".mp4");
             var args = new List<string> { "-v", "error", "-y", "-i", joined, "-ss", Backend.F(Math.Max(0, r.Start - selection[0].Start - shift)), "-t", Backend.F(Math.Min(r.End, selection[^1].End) - r.Start), "-map", "0:v:0", "-map", "0:a?" };
+            if (p.SeparateAudio)
+            {
+                args.RemoveRange(args.Count-2,2);
+                args.AddRange(["-filter_complex", StemGraph("[0:a:0]", settings)]);
+                MapStems(args);
+            }
             AddEncoding(args, settings, p); args.AddRange(["-fps_mode:v", "passthrough", "-enc_time_base:v", "filter", "-avoid_negative_ts", "make_zero", chunk]);
             var result = await Backend.Run(exe, args, 3600, Background);
             if (result.Code != 0) throw new IOException("Export failed. Original segments retained. " + result.Text); chunks.Add(chunk);
         }
-        return await Finalize(exe, settings, dir, chunks, label);
+        return await Finalize(exe, settings, dir, chunks, label, selectedRanges.Sum(r => r.End - r.Start), p.SeparateAudio);
     }
+
+    static string StemGraph(string input, Settings settings)
+    {
+        // A mono source already occupies a centered pair in the internal quad stream.
+        string mix = settings.DesktopMono && settings.MicrophoneMono ? "mono|c0=c0+c2" : "stereo|c0=c0+c2|c1=c1+c3";
+        string desktop = settings.DesktopMono ? "mono|c0=c0" : "stereo|c0=c0|c1=c1";
+        string mic = settings.MicrophoneMono ? "mono|c0=c2" : "stereo|c0=c2|c1=c3";
+        return input + "asplit=3[mixIn][desktopIn][micIn];" +
+            $"[mixIn]pan={mix}[mixed];[desktopIn]pan={desktop}[desktop];[micIn]pan={mic}[microphone]";
+    }
+    static void MapStems(List<string> args) => args.AddRange(["-map","[mixed]","-map","[desktop]","-map","[microphone]",
+        "-metadata:s:a:0","handler_name=FRAME Mix","-metadata:s:a:1","handler_name=FRAME Desktop","-metadata:s:a:2","handler_name=FRAME Microphone",
+        "-disposition:a:0","default","-disposition:a:1","0","-disposition:a:2","0"]);
 
     static void AddEncoding(List<string> args, Settings settings, CapturePipeline p)
     {
@@ -414,22 +431,25 @@ public static partial class MediaExport
         // A torn open segment must never cost the save: retry from closed segments only (the last closed frame is held).
         if (result.Code != 0 && selection.Count > 0 && inputs.Count > closedLines) result = await Encode(inputs.Take(closedLines).ToList());
         if (result.Code != 0) throw new IOException("Export failed. Original segments retained. " + result.Text);
-        return await Finalize(exe, settings, dir, [Path.Combine(dir, "live.mp4")], label);
+        return await Finalize(exe, settings, dir, [Path.Combine(dir, "live.mp4")], label, r.End - r.Start);
     }
 
-    static async Task<string> Finalize(string exe, Settings settings, string dir, List<string> chunks, string label)
+    static async Task<string> Finalize(string exe, Settings settings, string dir, List<string> chunks, string label, double expectedSeconds, bool separateAudio = false)
     {
         if (chunks.Count == 0) throw new IOException("No finalized segments were available.");
         var finalList = Path.Combine(dir, "final.txt"); await File.WriteAllLinesAsync(finalList, chunks.Select(c => "file '" + Path.GetFileName(c) + "'"));
-        var output = Files.Reserve(settings.OutputDirectory, label, "mp4"); var partial = output + ".partial.mp4";
+        var partial = Files.ReservePartial(settings.OutputDirectory);
         try
         {
-            var join = await Backend.Run(exe, ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", finalList, "-c", "copy", "-movflags", "+faststart", partial], 3600, Background);
+            var args = new List<string> { "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", finalList, "-map", "0:v:0", "-map", "0:a?", "-c", "copy" };
+            if (separateAudio) args.AddRange(["-metadata:s:a:0","handler_name=FRAME Mix","-metadata:s:a:1","handler_name=FRAME Desktop","-metadata:s:a:2","handler_name=FRAME Microphone"]);
+            args.AddRange(["-movflags", "+faststart", partial]);
+            var join = await Backend.Run(exe, args, 3600, Background);
             if (join.Code != 0) throw new IOException("Finalization failed: " + join.Text);
-            await Backend.Verify(exe, partial); File.Move(partial, output, true);
+            await Backend.Verify(exe, partial, expectedSeconds); string output = Files.PublishVideo(partial, label);
             try { Directory.Delete(dir, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.WriteLine("Export succeeded; temporary files retained: " + dir); }
             return output;
         }
-        catch { try { if (File.Exists(output) && new FileInfo(output).Length == 0) File.Delete(output); } catch (IOException) { } throw; }
+        catch { TryDelete(partial); throw; }
     }
 }

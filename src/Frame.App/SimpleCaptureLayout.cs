@@ -120,6 +120,7 @@ sealed class SimpleCaptureLayout : ICaptureLayout
         var cols = new Grid(); bar.Child = cols;
         // Display and audio keep their natural width; quality takes the rest (so nothing is clipped at the minimum window size).
         foreach (var w in new[] { GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) cols.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        sourceTitle.TextTrimming = sourceDetail.TextTrimming = TextTrimming.CharacterEllipsis;
         var sourceText = new StackPanel(); sourceText.Children.Add(sourceTitle); sourceText.Children.Add(sourceDetail);
         var sourceRow = new StackPanel { Orientation = Orientation.Horizontal }; sourceRow.Children.Add(Glyph("▭")); sourceRow.Children.Add(sourceText); sourceRow.Children.Add(Glyph("⌄", 8));
         source.Content = sourceRow; Quiet(source); AutomationName(source, "Choose displays");
@@ -138,7 +139,9 @@ sealed class SimpleCaptureLayout : ICaptureLayout
         var audio = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
         audio.Children.Add(desktop); audio.Children.Add(mic); Grid.SetColumn(audio, 4); cols.Children.Add(audio);
         // Narrow windows (minimum size): the two audio checkboxes stack, so the quality choice keeps its full label.
-        bar.SizeChanged += (_, e) => { bool narrow = e.NewSize.Width < 760; audio.Orientation = narrow ? Orientation.Vertical : Orientation.Horizontal; desktop.Margin = new Thickness(0, 0, narrow ? 0 : 16, narrow ? 4 : 0); };
+        bar.SizeChanged += (_, e) => { bool narrow = e.NewSize.Width < 760;
+            sourceText.MaxWidth = narrow ? Math.Clamp(e.NewSize.Width - 450, 105, 190) : 240;
+            audio.Orientation = narrow ? Orientation.Vertical : Orientation.Horizontal; desktop.Margin = new Thickness(0, 0, narrow ? 0 : 16, narrow ? 4 : 0); };
         RoutedEventHandler audioChanged = (_, _) => { if (!updating) commands.SetAudio(desktop.IsChecked == true, mic.IsChecked == true); };
         desktop.Click += audioChanged; mic.Click += audioChanged;
         ToolTipService.SetShowOnDisabled(quality, true);
@@ -216,13 +219,13 @@ sealed class SimpleCaptureLayout : ICaptureLayout
             ShowLength();
             length.IsEnabled = v.ReplayLengthEnabled; length.ToolTip = v.ReplayLengthTooltip;
 
-            saveTitle.Text = v.SaveTitle; save.IsEnabled = v.SaveEnabled; save.ToolTip = v.SaveTooltip;
+            saveTitle.Text = v.SaveTitle; System.Windows.Automation.AutomationProperties.SetName(save, v.SaveTitle); save.IsEnabled = v.SaveEnabled; save.ToolTip = v.SaveTooltip;
             manualGlyph.Text = v.ManualActive ? "■" : "○"; manualTitle.Text = v.ManualTitle; manual.IsEnabled = v.ManualEnabled; manual.ToolTip = v.ManualTooltip;
             manualGlyph.SetResourceReference(TextBlock.ForegroundProperty, v.ManualActive && !v.ManualPaused ? "Recording" : "Muted");
             manualTimer.Text = v.ManualElapsed; pause.Content = v.PauseLabel;
             pause.Visibility = v.ManualActive ? Visibility.Visible : Visibility.Hidden; // Hidden: the row keeps its width
             shadowKey.Text = v.ShadowHotkey; saveKey.Text = v.SaveHotkey; saveKeyLabel.Text = v.SaveHotkeyLabel;
-            sourceTitle.Text = v.SourceTitle; sourceDetail.Text = v.SourceDetail; source.ToolTip = v.SourceLocked ? "Stop capture before changing source." : "Choose which displays to capture";
+            sourceTitle.Text = v.SourceTitle; sourceDetail.Text = v.SourceDetail; source.ToolTip = v.SourceTitle + " · " + v.SourceDetail + "\n" + (v.SourceLocked ? "Stop capture before changing source." : "Choose which displays to capture");
             ToolTipService.SetShowOnDisabled(source, true);
             quality.SelectedIndex = v.PresetIndex; quality.IsEnabled = v.PresetEnabled; quality.ToolTip = v.PresetTooltip.Length > 0 ? v.PresetTooltip : null;
             desktop.IsChecked = v.DesktopAudio; mic.IsChecked = v.Microphone; desktop.IsEnabled = mic.IsEnabled = v.AudioEnabled;

@@ -20,7 +20,7 @@ public partial class MainWindow
     internal async Task RunQuick(string action)
     {
         if (QuickObserver != null) { QuickObserver(action); return; }
-        if (quitting) return;
+        if (quitting || quitRequested || checkCancellation != null) return;
         if (!await quickGate.WaitAsync(0)) { QuickNote("A capture is already in progress.", false); return; }
         try
         {
@@ -35,7 +35,9 @@ public partial class MainWindow
         }
         catch (Exception e)
         {
-            QuickNote(e is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException ? e.Message : "The screenshot could not be taken: " + e.Message, false);
+            string message = action == QuickCaptureHotkeys.CopyText && e is System.Runtime.InteropServices.COMException
+                ? "Text recognized, but the clipboard is busy. Please try again." : e.Message;
+            QuickNote(message, false);
             DiagnosticLog.Error("quick-capture", "Quick capture " + action + " failed", e);
         }
         finally { quickGate.Release(); }
@@ -71,10 +73,12 @@ public partial class MainWindow
             if (drag) bounds = RegionPicker.Pick(keepFrame: false)?.Area;   // the user drags the area: green while dragging
             else bounds ??= Screenshot.Select(late);
             if (bounds == null) return;
-            await Task.Delay(120); string file = Screenshot.Save(bounds, stillsFolder, QuickCopyToClipboard);
+            await Task.Delay(120); var (file, copied) = await Screenshot.Save(bounds, stillsFolder, QuickCopyToClipboard);
             bool opened = OpenSnippingToolAfterScreenshot && OpenInSnippingTool(file);
             LastQuickScreenshot = file;
+            if (QuickCopyToClipboard && !copied) { RememberSave(++saveSequence, "Screenshot", [file], ["Screen capture"]); QuickNote("Screenshot saved to " + file + ". Clipboard copy failed.", false); return; }
             QuickNote("Screenshot saved to " + stillsFolder + " and copied to the clipboard." + (OpenSnippingToolAfterScreenshot ? opened ? " Opened in Snipping Tool." : " It could not be opened in Snipping Tool." : ""), true);
+            RememberSave(++saveSequence, "Screenshot", [file], ["Screen capture"]);
         }
         finally { restore(); }
     }
@@ -141,22 +145,12 @@ public partial class MainWindow
             DiagnosticLog.Write("quick-capture", $"copy text: {area.Width}x{area.Height} px, {text.Length} characters in {watch.ElapsedMilliseconds} ms ({TextCapture.Language})");
             LastCopiedText = text;
             if (text.Length == 0) { QuickNote("No text was found in that area.", false); return; }
-            if (QuickCopyToClipboard) CopyTextToClipboard(text);
+            if (QuickCopyToClipboard) await Screenshot.CopyWithRetry(() => System.Windows.Clipboard.SetText(text));
             Notify("Text copied to the clipboard (" + text.Length + " characters).");
             if (settings.ShowSaveNotifications) { string first = text.Split(Environment.NewLine)[0]; SaveOverlay.Present("Text copied", first.Length > 60 ? first[..60] + "…" : first, true); }
         }
     }
     internal string? LastCopiedText { get; private set; }
-
-    // The clipboard can be held by another program for a moment: a few short retries.
-    static void CopyTextToClipboard(string text)
-    {
-        for (int attempt = 0; ; attempt++)
-        {
-            try { System.Windows.Clipboard.SetText(text); return; }
-            catch (System.Runtime.InteropServices.COMException) when (attempt < 5) { Thread.Sleep(60); }
-        }
-    }
 
     // One-time, read-only import of FRAME Advanced Capture's settings (folders and shortcuts). Isolated test runs (--data) never read the real Advanced
     // file: they import only from an explicit --quick-import <file>. Advanced's files are never changed or deleted; the flag is set whatever the result.

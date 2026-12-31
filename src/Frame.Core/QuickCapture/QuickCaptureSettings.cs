@@ -41,7 +41,7 @@ public static class QuickCaptureEngine
     public static Settings ForVideo(this Settings s, bool audio) => new()
     {
         OutputDirectory = s.QuickVideosDirectory, FfmpegPath = s.FfmpegPath, Encoder = s.AdvancedEncoder, Fps = s.AdvancedFps, BitrateMbps = s.AdvancedBitrateMbps, OutputHeight = s.AdvancedOutputHeight,
-        Cursor = s.AdvancedCursor, DesktopAudio = audio, Microphone = false, NormalizeSystemVolume = true
+        Cursor = s.AdvancedCursor, DesktopAudio = audio, DesktopMono = s.AdvancedMono, Microphone = false, NormalizeSystemVolume = true
     };
 }
 

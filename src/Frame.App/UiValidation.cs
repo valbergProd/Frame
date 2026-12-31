@@ -40,7 +40,7 @@ public partial class MainWindow
             Check("Capture shows both shortcut rows: Shadow on/off (not set by default) and save, each with Change hotkey", ShadowHotkeyText.Text == FormatHotkey(settings.Hotkeys.First(h => h.Action == "Shadow")) && ChangeShadowHotkeyButton.Content as string == "Change hotkey" && ChangeHotkeyButton.Content as string == "Change hotkey" && ReferenceEquals(ChangeShadowHotkeyButton.Style, ChangeHotkeyButton.Style) && Grid.GetRow(ChangeShadowHotkeyButton) == 0 && Grid.GetRow(ChangeHotkeyButton) == 1);
             ChangeShadowHotkeyClick(this, new RoutedEventArgs()); bool editingShadow = editingHotkey?.Tag is Hotkey { Action: "Shadow" } && SettingsPage.Visibility == Visibility.Visible && hotkeyCaptureActive;
             EndHotkeyEdit(); ShowPage(HomePage, "Capture", ""); UpdateLayout();
-            Check("Capture › Change hotkey (Shadow) opens Settings › Hotkeys editing the same setting; Esc-style cancel restores", editingShadow && !hotkeyCaptureActive && HomePage.Visibility == Visibility.Visible);
+            Check("Capture › Change hotkey (Shadow) opens Settings › Hotkeys editing the same setting; Esc-style cancel restores", editingShadow && !hotkeyCaptureActive && currentPage == HomePage && CaptureHost.Visibility == Visibility.Visible);
             var peer = UIElementAutomationPeer.CreatePeerForElement(HistorySlider)!;
             var range = (IRangeValueProvider)peer.GetPattern(PatternInterface.RangeValue)!;
             int original = settings.ReplaySeconds;
@@ -52,16 +52,17 @@ public partial class MainWindow
             Check("Read-only dial rejects automation during capture lock", rejected && range.IsReadOnly && settings.ReplaySeconds == 300);
             HistorySlider.IsEnabled = true;
             UpdateLayout();
-            HistorySlider.BeginDrag(HistorySlider.PointFor(3)); Check("Mouse capture acquired for slider drag", HistorySlider.IsDragging);
-            HistorySlider.MoveDrag(HistorySlider.PointFor(4)); Check("Drag previews without persisting", HistorySlider.Seconds == 600 && settings.ReplaySeconds == 300);
-            HistorySlider.FinishDrag(); Check("Mouse release commits and releases capture", !HistorySlider.IsDragging && settings.ReplaySeconds == 600 && SettingsStore.Load(configPath).ReplaySeconds == 600);
-            range.SetValue(60); HistorySlider.BeginDrag(HistorySlider.PointFor(0)); HistorySlider.MoveDrag(HistorySlider.PointFor(0) + new Vector(0, 60));
-            Check("Dragging below the minimum stays at the minimum", HistorySlider.Seconds == 60 && settings.ReplaySeconds == 60);
-            HistorySlider.FinishDrag(); range.SetValue(300);
-            HistorySlider.BeginDrag(HistorySlider.PointFor(4));
-            var cancel = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(HistorySlider), 0, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent };
-            HistorySlider.RaiseEvent(cancel);
-            Check("Escape cancels drag and restores committed history", !HistorySlider.IsDragging && HistorySlider.Seconds == 300 && settings.ReplaySeconds == 300 && cancel.Handled);
+            var dial = Descendants<CinematicReplaySlider>(CaptureHost).Single(d => d.IsVisible);
+            dial.BeginDrag(dial.XFor(3)); Check("Mouse capture acquired for slider drag", dial.IsDragging);
+            dial.MoveTo(dial.XFor(4)); Check("Drag previews without persisting", dial.Seconds == 600 && settings.ReplaySeconds == 300);
+            dial.FinishDrag(); Check("Mouse release commits and releases capture", !dial.IsDragging && settings.ReplaySeconds == 600 && SettingsStore.Load(configPath).ReplaySeconds == 600);
+            range.SetValue(60); dial.BeginDrag(dial.XFor(0)); dial.MoveTo(dial.XFor(0) - 60);
+            Check("Dragging below the minimum stays at the minimum", dial.Seconds == 60 && settings.ReplaySeconds == 60);
+            dial.FinishDrag(); range.SetValue(300);
+            dial.BeginDrag(dial.XFor(4));
+            var cancel = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(dial), 0, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent };
+            dial.RaiseEvent(cancel);
+            Check("Escape cancels drag and restores committed history", !dial.IsDragging && dial.Seconds == 300 && settings.ReplaySeconds == 300 && cancel.Handled);
             range.SetValue(300);
             // An exclusive settings-file lock simulates persistence failure without touching user data.
             using (var locked = new FileStream(configPath, FileMode.Open, FileAccess.Read, FileShare.None)) range.SetValue(900);
@@ -77,9 +78,9 @@ public partial class MainWindow
             static string RowTitle(Grid g) => ((StackPanel)g.Children[0]).Children[0] switch { TextBlock t => t.Text, StackPanel line => ((TextBlock)line.Children[0]).Text, _ => "" }; // a title with an info icon is a row of its own
             var headings = SettingsPage.Children.OfType<TextBlock>().Where(t => t.FontSize == 19).Select(t => t.Text).ToArray();
             var sections = SettingsPage.Children.OfType<Expander>().ToArray();
-            Check("Change hotkey opens Settings with Hotkeys first", SettingsPage.Visibility == Visibility.Visible && PageScroll.VerticalOffset == 0 && headings.SequenceEqual(["Hotkeys", "Start-up", "Storage"]) && SettingsPage.Children.IndexOf(sections[0]) > SettingsPage.Children.IndexOf(SettingsPage.Children.OfType<TextBlock>().First(t => t.Text == "Storage")));
+            Check("Change hotkey opens Settings with Hotkeys first", SettingsPage.Visibility == Visibility.Visible && PageScroll.VerticalOffset == 0 && headings.SequenceEqual(["Hotkeys", "Start-up", "Storage", "Help and feedback"]) && SettingsPage.Children.IndexOf(sections[0]) > SettingsPage.Children.IndexOf(SettingsPage.Children.OfType<TextBlock>().First(t => t.Text == "Storage")));
             Check("Recording, General and Advanced are collapsible sections, collapsed by default", sections.Select(x => x.Header as string).SequenceEqual(["Recording", "General", "Advanced settings"]) && sections.All(x => !x.IsExpanded && x.Style == FindResource("QuietExpander") && x.Tag is string { Length: > 0 }));
-            Check("Recording and General keep their rows in order", SettingsRows("Recording").Select(RowTitle).SequenceEqual(["Frame rate", "Output resolution", "Desktop audio source", "Microphone source", "Audio devices", "Video bitrate", "Replay duration", "Replay disk budget", "Capture"]) && SettingsRows("General").Select(RowTitle).SequenceEqual(["Notifications"]));
+            Check("Recording and General keep their rows in order", SettingsRows("Recording").Select(RowTitle).SequenceEqual(["Frame rate", "Output resolution", "Desktop audio source", "Microphone source", "Audio devices", "Desktop channels", "Microphone channels", "Separate audio", "Video bitrate", "Replay disk limit", "Capture", "Recording profiles"]) && SettingsRows("General").Select(RowTitle).SequenceEqual(["Notifications", "FRAME " + CurrentRelease, "Update checks"]));
             {
                 // Start-up and Games sit directly below Hotkeys (before Storage) with their original toggles; hotkeys are shown
                 // with Save shadow recording first, then manual recording, without changing the stored order.
@@ -198,19 +199,21 @@ public partial class MainWindow
             UpdateRecordingPresentation(true, RecordingState.Recording); atmosphere.Enable(true);
             Check("Recording presentation retains sand and dune animation", atmosphere.Running && atmosphere.SandMoving && SandDrift.Visibility == Visibility.Visible && DuneFlow.Visibility == Visibility.Visible);
             ShadowButton.ApplyTemplate(); RecordButton.ApplyTemplate();
-            // Since the obsidian Shadow button (0.5.4) only the manual Record button has a RecordingGlow; the stone uses StoneBreath.
-            var manualGlow = (RecordingGlow)RecordButton.Template.FindName("Glow", RecordButton);
-            double previousGlow = manualGlow.Intensity;
+            // The current Capture layout uses a solid stop icon and a dim paused indicator.
+            var currentLayout = (CinematicCaptureLayout)activeLayout!;
+            var live = CaptureSnapshot() with { ManualActive = true, ManualPaused = false, ManualElapsed = "00:00:42" };
             int pulseBefore = atmosphere.Updates; await Task.Delay(600);
-            Check("Active glow timer advances with sand", atmosphere.Updates > pulseBefore);
-            Check("Active manual-recording glow visibly pulses", manualGlow.Visibility == Visibility.Visible && Math.Abs(manualGlow.Intensity - previousGlow) > .05);
+            Check("Visible animation timer advances", atmosphere.Updates > pulseBefore);
+            currentLayout.Update(live); UpdateLayout();
+            Check("Active manual recording shows the stop icon and timer", currentLayout.ManualStop.IsVisible && currentLayout.ManualDetail.IsVisible && currentLayout.ManualDot.Opacity == 1);
             var focusProbe = new Window { Width = 60, Height = 60, Left = -19000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
             try { focusProbe.Show(); focusProbe.Activate(); await Task.Delay(180); Check("Visible effects continue without focus", !IsActive && atmosphere.Running); }
             finally { focusProbe.Close(); Activate(); }
             ShadowTitle.Text = "Stop shadow recording"; Message.Text = "Active appearance preview; no capture started.";
             SaveRender(Path.ChangeExtension(path, ".pulse.png"));
-            manualGlow.Intensity = 1; SaveRender(Path.ChangeExtension(path, ".glow-high.png"));
-            manualGlow.Intensity = .3; SaveRender(Path.ChangeExtension(path, ".glow-low.png"));
+            currentLayout.Update(live with { ManualPaused = true }); UpdateLayout();
+            Check("Paused capture keeps Stop visible and dims the indicator", currentLayout.ManualStop.IsVisible && currentLayout.ManualDot.Opacity < .5);
+            SaveRender(Path.ChangeExtension(path, ".paused.png")); PushCaptureView();
             UpdateRecordingPresentation(false, RecordingState.Idle); atmosphere.Enable(true);
             await Task.Delay(600); SaveRender(Path.ChangeExtension(path, ".sand.png"));
             for (int i = 0; i < 3; i++) { Hide(); Check("Hidden atmosphere timer stopped " + i, !atmosphere.Running); Show(); }
@@ -225,7 +228,7 @@ public partial class MainWindow
             var made = await Backend.Run(Backend.Resolve(settings.FfmpegPath), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30", "-f", "lavfi", "-i", "sine=sample_rate=48000", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", clip]);
             Check("Synthetic recording created for Share", made.Code == 0 && File.Exists(clip));
             ShowPage(LibraryPage, "", ""); await RefreshLibrary(); UpdateLayout();
-            Check("Library offers Crop for social for videos", LibraryList.Children.OfType<Border>().Select(b => (Grid)b.Child).Any(r => r.Children.OfType<StackPanel>().Any(p => p.Children.OfType<Button>().Any(b => b.Content as string == "Crop for social"))));
+            Check("Library offers Crop for social for videos", LibraryList.Children.OfType<Border>().Any(b => b.ContextMenu?.Items.OfType<MenuItem>().Any(i => i.Header as string == "Crop for social") == true));
             var share = OpenShare(clip, false)!; share.Left = -20000; share.ShowInTaskbar = false;
             await Task.Delay(100); await share.Ready;
             Check("Crop for social uses the FRAME title bar (chrome, caption buttons, subtitle)", share.WindowStyle == WindowStyle.None && System.Windows.Shell.WindowChrome.GetWindowChrome(share) is { CaptionHeight: 36 } && Descendants<Button>((FrameworkElement)share.Content).Count(b => System.Windows.Automation.AutomationProperties.GetName(b) is "Minimize" or "Maximize or restore" or "Close") == 3 && Descendants<TextBlock>((FrameworkElement)share.Content).Any(x => x.Inlines.OfType<System.Windows.Documents.Run>().Any(r => r.Text.Contains("Crop for social"))));
@@ -243,8 +246,8 @@ public partial class MainWindow
             Check("Synthetic 4 s recording created for Trim", trimMade.Code == 0);
             ShowPage(LibraryPage, "", ""); await RefreshLibrary(); UpdateLayout();
             IEnumerable<string> RowButtons(string name) => LibraryList.Children.OfType<Border>().Where(b => ((Grid)b.Child).Children.OfType<StackPanel>().Any(p => p.Children.OfType<TextBlock>().Any(t => t.Text == name))).SelectMany(b => ((Grid)b.Child).Children.OfType<StackPanel>().SelectMany(p => p.Children.OfType<Button>())).Select(b => b.Content as string ?? "");
-            Check("Video rows offer Trim, Crop for social and more actions", RowButtons("FRAME ui trim").SequenceEqual(["Trim", "Crop for social", "•••"]));
-            Check("Image rows keep Open without video actions", RowButtons("FRAME ui image").SequenceEqual(["Open", "•••"]));
+            Check("Video rows offer Favorite, Trim and more actions", RowButtons("FRAME ui trim").SequenceEqual(["☆", "Trim", "•••"]));
+            Check("Image rows keep Open without video actions", RowButtons("FRAME ui image").SequenceEqual(["☆", "Open", "•••"]));
             // 0.5.4: the ••• menu was empty (light app text on WPF's light default menu). Open it for real and measure.
             {
                 var moreButton = LibraryList.Children.OfType<Border>().Where(b => ((Grid)b.Child).Children.OfType<StackPanel>().Any(p => p.Children.OfType<TextBlock>().Any(t => t.Text == "FRAME ui trim"))).SelectMany(b => ((Grid)b.Child).Children.OfType<StackPanel>().SelectMany(p => p.Children.OfType<Button>())).First(b => b.Content as string == "•••");
@@ -257,7 +260,7 @@ public partial class MainWindow
                 double Lum(Color c) => (.2126 * c.R + .7152 * c.G + .0722 * c.B) / 255;
                 var bg = Solid(menu.Background);
                 bool readable = labels.All(t => t != null && t.ActualWidth > 20 && t.ActualHeight > 8 && Math.Abs(Lum(Solid(t.Foreground)) - Lum(bg)) > .45);
-                Check("Library ••• menu opens with visible, readable Play clip and Delete clip", menu.IsOpen && items.Select(i => i.Header as string).SequenceEqual(["Play clip", "Show in folder", "Copy file path", "Rename", "Copy file", "Delete clip"]) && readable && menu.ActualWidth >= 150 && menu.ActualHeight > 6 * 24);
+                Check("Library ••• menu opens with visible, readable Play clip and Delete clip", menu.IsOpen && items.Select(i => i.Header as string).SequenceEqual(["Play clip", "Highlights", "Crop for social", "Edit tags", "Show in folder", "Copy file path", "Rename", "Copy file", "Delete clip"]) && readable && menu.ActualWidth >= 150 && menu.ActualHeight > 6 * 24);
                 SaveElement(menu, Path.ChangeExtension(path, ".library-menu.png"));
                 menu.IsOpen = false;
                 // Delete: the same worker the confirmed menu action uses (the confirmation dialog itself is manual).
@@ -460,7 +463,7 @@ public partial class MainWindow
                 var modeBase = mode; var themeBase = CloneSettings();
                 BuildSettings(); ShowPage(SettingsPage, "", ""); UpdateLayout();
                 var palettes = new Dictionary<VisualMode, string>(); bool chrome = true, stayed = true, quiet = true, saved = true;
-                foreach (var vm in VisualModes.All)
+                foreach (var vm in VisualModes.All.OrderBy(vm => vm == modeBase)) // each click changes the mode, including the original selection
                 {
                     ModeLinkButtons[vm].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); UpdateLayout(); palettes[vm] = Palette();
                     var file = SettingsStore.Load(configPath);
@@ -488,7 +491,7 @@ public partial class MainWindow
             }
             ShowPage(HomePage, "Capture", "");
             double width = Width, height = Height; Width = MinWidth; Height = MinHeight; UpdateLayout();
-            Check("Minimum layout retains usable native hit targets", HistorySlider.ActualWidth >= 100 && ShadowButton.ActualWidth > 250 && RecordButton.ActualWidth > 150);
+            Check("Minimum layout retains usable native hit targets", currentLayout.Length.IsVisible && currentLayout.Length.ActualWidth >= 100 && currentLayout.SaveButton.ActualWidth >= 100 && currentLayout.ManualButton.ActualWidth >= 100);
             double navBottom = SettingsNav.TranslatePoint(new Point(0, SettingsNav.ActualHeight), this).Y;
             Check("Settings navigation is anchored at the bottom of the sidebar at minimum size", ActualHeight - navBottom is >= 10 and <= 40 && SettingsNav.TranslatePoint(new Point(), this).Y > LibraryNav.TranslatePoint(new Point(), this).Y + 100 && Math.Abs(SettingsNav.TranslatePoint(new Point(), this).X - LibraryNav.TranslatePoint(new Point(), this).X) < .5);
             bool sourceOpen = SourceExpander.IsExpanded; SourceExpander.IsExpanded = true; UpdateLayout();

@@ -24,10 +24,11 @@ public sealed record AudioSourceState(AudioSourceKind Kind, bool Live, string? R
 
 public sealed class AudioPipe : IAsyncDisposable
 {
-    const int ChunkSamples = 1920, ChunkBytes = ChunkSamples * 4; // 20 ms of 48 kHz stereo float32
+    const int ChunkSamples = 1920;
+    readonly int ChunkBytes; // 20 ms of 48 kHz stereo float32
     const int MaxBacklogChunks = 1500;                            // 30 s of real audio while FFmpeg is not reading
     const int LatencyCap = 2 * 2400;                              // 50 ms of stereo samples waiting beyond what is due
-    static readonly byte[] Zeros = new byte[ChunkBytes * 25];     // 0.5 s of silence per write
+    static readonly byte[] Zeros = new byte[1920 * 4 * 25];     // 0.5 s of silence per write
     readonly NamedPipeServerStream pipe;
     readonly CancellationTokenSource stop = new();
     readonly List<Slot> slots = [];
@@ -36,7 +37,9 @@ public sealed class AudioPipe : IAsyncDisposable
     readonly object sync = new();
     // A bounded mirror of the last 30 s, on the existing audio timeline. Manual Stop can retain the PCM still waiting
     // for gfxcapture/FFmpeg on a static screen. This does not change mixing, devices, timing or pipe delivery.
-    readonly byte[] recent = new byte[ChunkBytes * MaxBacklogChunks];
+    readonly byte[] recent;
+    readonly bool separate, desktopMono, microphoneMono;
+    internal string Layout { get; }
     long recentChunks;
     readonly Stopwatch clock = new();
     readonly long origin; // Stopwatch timestamp of the shared A/V origin: audio time 0
@@ -79,8 +82,13 @@ public sealed class AudioPipe : IAsyncDisposable
         public bool FollowsDefault => string.IsNullOrEmpty(DeviceId);
     }
 
-    public AudioPipe(Settings settings, long origin)
+    public AudioPipe(Settings settings, long origin, bool separate = false)
     {
+        this.separate = separate;
+        desktopMono = settings.DesktopMono; microphoneMono = settings.MicrophoneMono;
+        Layout = separate ? "quad" : settings.MonoMix ? "mono" : "stereo";
+        ChunkBytes = ChunkSamples / 2 * sizeof(float) * (separate ? 4 : settings.MonoMix ? 1 : 2);
+        recent = new byte[ChunkBytes * MaxBacklogChunks];
         this.origin = origin;
         string name = "FrameAudio-" + Guid.NewGuid().ToString("N"); PipePath = @"\\.\pipe\" + name;
         pipe = new(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 38400);
@@ -113,6 +121,10 @@ public sealed class AudioPipe : IAsyncDisposable
                 try { watcher = new EndpointWatcher(); watcher.DefaultChanged += flow => { if (flow == 0) renderDefaultChanged = true; else captureDefaultChanged = true; }; watcher.DevicesChanged += () => devicesChanged = true; }
                 catch (Exception e) when (e is COMException or InvalidCastException or UnauthorizedAccessException) { watcher = null; } // default switching then relies on endpoint errors
             float[] mix = new float[ChunkSamples];
+            float[]? mic = separate ? new float[ChunkSamples] : null;
+            float[]? quad = separate ? new float[ChunkSamples * 2] : null;
+            // Device buffers stay interleaved stereo. Fold each selected input before combining sources.
+            float[]? buffer = desktopMono || microphoneMono ? new float[ChunkSamples] : null;
             while (!stop.IsCancellationRequested)
             {
                 Service();
@@ -130,10 +142,33 @@ public sealed class AudioPipe : IAsyncDisposable
                 for (; due > 0; due--)
                 {
                     Array.Clear(mix);
-                    lock (sync) foreach (var s in slots) if (s.Live && s.Source is { Failure: null } src) src.Mix(mix);
+                    if (mic != null) Array.Clear(mic);
+                    lock (sync) foreach (var s in slots) if (s.Live && s.Source is { Failure: null } src)
+                    {
+                        bool isMic = s.Kind == AudioSourceKind.Microphone;
+                        var dest = isMic && mic != null ? mic : mix;
+                        if (buffer != null && (isMic ? microphoneMono : desktopMono))
+                        {
+                            Array.Clear(buffer);
+                            src.Mix(buffer);
+                            AudioChannels.Center(buffer);
+                            for (int i = 0; i < dest.Length; i++) dest[i] += buffer[i];
+                        }
+                        else src.Mix(dest);
+                    }
                     for (int i = 0; i < mix.Length; i++) mix[i] = Math.Clamp(mix[i], -1, 1);
                     var chunk = ArrayPool<byte>.Shared.Rent(ChunkBytes);
-                    Buffer.BlockCopy(mix, 0, chunk, 0, ChunkBytes);
+                    if (quad != null && mic != null)
+                    {
+                        for (int i = 0; i < ChunkSamples; i += 2)
+                        {
+                            quad[i*2] = mix[i]; quad[i*2+1] = mix[i+1];
+                            quad[i*2+2] = Math.Clamp(mic[i],-1,1); quad[i*2+3] = Math.Clamp(mic[i+1],-1,1);
+                        }
+                    }
+                    if (Layout == "mono")
+                        for (int i = 0; i < mix.Length / 2; i++) mix[i] = mix[i*2];
+                    Buffer.BlockCopy(quad ?? mix, 0, chunk, 0, ChunkBytes);
                     byte[]? evicted; lock (sync) { evicted = spool.Enqueue(chunk); Remember(chunk, 1); }
                     if (evicted != null) ArrayPool<byte>.Shared.Return(evicted);
                     Interlocked.Increment(ref produced); queued.Release();

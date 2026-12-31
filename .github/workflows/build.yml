@@ -19,3 +19,6 @@ jobs:
         run: dotnet build Frame.sln -c Release
       - name: Core regression tests
         run: dotnet run --project tests/Frame.Tests -c Release --no-build
+      - name: Recording session safety
+        shell: pwsh
+        run: ./tests/SessionSafety.ps1

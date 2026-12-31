@@ -11,42 +11,7 @@ namespace Frame.App;
 
 public partial class MainWindow
 {
-    sealed record CaptureFile(string Path, string Name, long Bytes, DateTime Date, bool Image);
-    async void SearchChanged(object sender, TextChangedEventArgs e) { if (loaded) { libraryLimit = 50; await RefreshLibrary(); } }
-    async void LibraryChanged(object sender, SelectionChangedEventArgs e) { if (loaded) { libraryLimit = 50; await RefreshLibrary(); } }
-    async void MoreClick(object sender, RoutedEventArgs e) { libraryLimit += 50; await RefreshLibrary(); }
-    async Task RefreshLibrary()
-    {
-        int version = ++libraryVersion; string search = SearchBox.Text; string directory = settings.OutputDirectory; int filter = LibraryFilter.SelectedIndex, sort = Math.Max(0, LibrarySort.SelectedIndex);
-        try
-        {
-            // File-system listing only (no decoding); duration sort reads already-cached probe results, unknown last.
-            var (files, durations) = await Task.Run(() =>
-            {
-                var list = ReplayFolders.LibraryFiles(directory).Where(p => !p.Contains(".partial.") && (Path.GetExtension(p).Equals(".mp4", StringComparison.OrdinalIgnoreCase) || Path.GetExtension(p).Equals(".png", StringComparison.OrdinalIgnoreCase)))
-                    .Select(p => new FileInfo(p)).Where(f => f.Exists && f.Length > 0).Select(f => new CaptureFile(f.FullName, f.Name, f.Length, f.LastWriteTime, f.Extension.Equals(".png", StringComparison.OrdinalIgnoreCase))).OrderByDescending(f => f.Date).ToArray();
-                var known = new Dictionary<string, double>();
-                if (sort == 3) foreach (var f in list) if (!f.Image && CachedDuration(f) is double d) known[f.Path] = d;
-                return (list, known);
-            });
-            if (version != libraryVersion) return;
-            IEnumerable<CaptureFile> view = files.Where(f => f.Name.Contains(search, StringComparison.OrdinalIgnoreCase) && (filter == 0 || (filter == 1 ? !f.Image : f.Image)));
-            view = sort switch
-            {
-                1 => view.OrderBy(f => f.Date),
-                2 => view.OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase),
-                3 => view.OrderByDescending(f => durations.TryGetValue(f.Path, out var d) ? d : -1),
-                4 => view.OrderByDescending(f => f.Bytes),
-                _ => view
-            };
-            var filtered = view.ToArray();
-            // Rows (and their previews) exist only while Library is shown; a new listing replaces the pending preview work.
-            StopPreviews(); LibraryList.Children.Clear(); if (LibraryPage.Visibility == Visibility.Visible) foreach (var f in filtered.Take(libraryLimit)) LibraryList.Children.Add(FileRow(f));
-            if (filtered.Length == 0) LibraryList.Children.Add(Themed(new TextBlock { Text = files.Length == 0 ? "Saved recordings and clips will appear here." : search.Length > 0 ? $"Nothing matches “{search}”." : "No captures of this type yet.", Margin = new Thickness(0, 20, 0, 20) }, TextBlock.ForegroundProperty, "Muted"));
-            MoreButton.Visibility = filtered.Length > libraryLimit ? Visibility.Visible : Visibility.Collapsed;
-        }
-        catch (Exception e) { Notify("Library could not be read: " + e.Message); DiagnosticLog.Error("library", "Library could not be read", e); }
-    }
+    sealed record CaptureFile(string Path, string Name, long Bytes, DateTime Date, bool Image, string Source = "Other", string Game = "");
     string MetaPath(CaptureFile file) => Path.Combine(data, "Thumbnails", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(file.Path + file.Date.Ticks)))[..24] + ".json");
     double? CachedDuration(CaptureFile file)
     {
@@ -56,7 +21,7 @@ public partial class MainWindow
             using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
             return double.Parse(document.RootElement.GetProperty("format").GetProperty("duration").GetString()!, System.Globalization.CultureInfo.InvariantCulture);
         }
-        catch (Exception e) when (e is IOException or System.Text.Json.JsonException or KeyNotFoundException or FormatException or InvalidOperationException or ArgumentNullException) { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or KeyNotFoundException or FormatException or InvalidOperationException or ArgumentNullException) { return null; }
     }
     // Actions check the file first, so a moved or deleted capture gives clear feedback instead of an error dialog.
     bool Available(CaptureFile file) { if (File.Exists(file.Path)) return true; Notify("That capture is no longer available. The list was refreshed."); _ = RefreshLibrary(); return false; }
@@ -75,22 +40,22 @@ public partial class MainWindow
         var face = new Grid(); face.Children.Add(placeholder); face.Children.Add(image);
         var thumb = Themed(new Border { CornerRadius = new CornerRadius(4), Width = thumbW, Height = thumbH, ClipToBounds = true, Child = face, HorizontalAlignment = HorizontalAlignment.Left }, Border.BackgroundProperty, "Raised"); row.Children.Add(thumb);
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-        info.Children.Add(new TextBlock { Text = Path.GetFileNameWithoutExtension(file.Name), TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13 });
+        info.Children.Add(new TextBlock { ToolTip = file.Name, Text = Path.GetFileNameWithoutExtension(file.Name), TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13 });
         var details = Themed(new TextBlock { Text = $"{(file.Image ? "PNG" : "VIDEO")}   ·   {file.Bytes / 1048576d:0.0} MB   ·   {file.Date:g}", FontSize = 10, Margin = new Thickness(0, 5, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis }, TextBlock.ForegroundProperty, "Muted");
         info.Children.Add(details);
-        // Replays routed into a game folder by ReplayFolders show that game; no new detection.
-        string? folder = Path.GetDirectoryName(file.Path);
-        if (folder != null && !string.Equals(Path.GetFullPath(folder).TrimEnd('\\'), Path.GetFullPath(settings.OutputDirectory).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
-            info.Children.Add(Themed(new TextBlock { Text = Path.GetFileName(folder).ToUpperInvariant(), FontSize = 9, Margin = new Thickness(0, 5, 0, 0) }, TextBlock.ForegroundProperty, "Accent"));
+        AddLibraryDetails(file, info);
+        AttachHover(file, thumb, face);
         Grid.SetColumn(info, 1); row.Children.Add(info);
         QueuePreview(new(file, image, placeholder, details, card));
         var actionsRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        AddRowControls(file, actionsRow);
         if (file.Image) actionsRow.Children.Add(ActionButton("Open", () => Play(file)));
-        else { actionsRow.Children.Add(ActionButton("Trim", () => { if (Available(file)) OpenTrim(file.Path); })); actionsRow.Children.Add(ActionButton("Crop for social", () => { if (Available(file)) OpenShare(file.Path); })); }
+        else actionsRow.Children.Add(ActionButton("Trim", () => { if (Available(file)) OpenTrim(file.Path); }));
         {
             var more = new Button { Content = "•••", Padding = new Thickness(10) }; TooltipPolish.Describe(more, file.Image ? "Show, rename, copy or remove" : "Play, show, rename, copy or remove"); var menu = new ContextMenu();
             void Item(string name, Action action) { var item = new MenuItem { Header = name }; item.Click += (_, _) => { if (File.Exists(file.Path) || name == "Copy file path") action(); else Available(file); }; menu.Items.Add(item); }
-            if (!file.Image) Item("Play clip", () => Play(file));
+            if (!file.Image) { Item("Play clip", () => Play(file)); Item("Highlights", () => ShowStudio(this, [file.Path])); Item("Crop for social", () => OpenShare(file.Path)); }
+            Item("Edit tags", () => EditTags([file]));
             Item("Show in folder", () => Process.Start(new ProcessStartInfo("explorer.exe") { Arguments = "/select,\"" + file.Path + "\"", UseShellExecute = true }));
             Item("Copy file path", () => Clipboard.SetText(file.Path)); Item("Rename", () => Rename(file));
             Item("Copy file", () => Clipboard.SetFileDropList(new System.Collections.Specialized.StringCollection { file.Path }));
@@ -100,8 +65,8 @@ public partial class MainWindow
             menu.Opened += (_, _) => (menu.Items.OfType<MenuItem>().FirstOrDefault())?.Focus(); // keyboard users land on the first action
         }
         Grid.SetColumn(actionsRow, 2); row.Children.Add(actionsRow);
-        card.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 2) { Play(file); e.Handled = true; } };
-        Point origin = default; card.PreviewMouseLeftButtonDown += (_, e) => origin = e.GetPosition(card); card.MouseMove += (_, e) => { var point = e.GetPosition(card); if (e.LeftButton == MouseButtonState.Pressed && (Math.Abs(point.X - origin.X) > 12 || Math.Abs(point.Y - origin.Y) > 12) && File.Exists(file.Path)) DragDrop.DoDragDrop(card, new DataObject(DataFormats.FileDrop, new[] { file.Path }), DragDropEffects.Copy); };
+        card.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 2 && !actionsRow.IsMouseOver) { Play(file); e.Handled = true; } };
+        Point origin = default; card.PreviewMouseLeftButtonDown += (_, e) => origin = e.GetPosition(card); card.MouseMove += (_, e) => { var point = e.GetPosition(card); if (!actionsRow.IsMouseOver && e.LeftButton == MouseButtonState.Pressed && (Math.Abs(point.X - origin.X) > 12 || Math.Abs(point.Y - origin.Y) > 12) && File.Exists(file.Path)) DragDrop.DoDragDrop(card, new DataObject(DataFormats.FileDrop, new[] { file.Path }), DragDropEffects.Copy); };
         return card;
     }
     static T Themed<T>(T element, DependencyProperty property, string key) where T : FrameworkElement { element.SetResourceReference(property, key); return element; }
@@ -151,18 +116,20 @@ public partial class MainWindow
         try { double top = row.TranslatePoint(new Point(), PageScroll).Y; return top + row.ActualHeight > 0 && top < PageScroll.ActualHeight; }
         catch (InvalidOperationException) { return false; }
     }
-    void PausePreviews() { previewRun?.Cancel(); previewRun = null; } // the queue stays; work resumes when Library is visible again
-    void StopPreviews() { PausePreviews(); previewQueue.Clear(); }
+    bool resumePreviews;
+    void PausePreviews() { StopHover(); resumePreviews = true; previewRun?.Cancel(); previewRun = null; } // the queue stays; work resumes when Library is visible again
+    void StopPreviews() { StopHover(); PausePreviews(); resumePreviews = false; previewQueue.Clear(); }
     async Task RunPreview(PreviewRequest request, CancellationToken cancel)
     {
         try
         {
-            if (cancel.IsCancellationRequested) { Requeue(request); return; }
+            if (cancel.IsCancellationRequested) return;
             if (!request.File.Image && !ready) { request.Placeholder.Text = "Preview needs FFmpeg"; return; } // Probe refreshes Library once FFmpeg is ready
-            if (await LoadThumbnail(request, cancel)) await LoadDetails(request.File, request.Details);
+            if (await LoadThumbnail(request, cancel) && !cancel.IsCancellationRequested) await LoadDetails(request.File, request.Details, cancel);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or ArgumentException) { PreviewFailed(request, e.Message); }
-        finally { previewWorkers--; if (!cancel.IsCancellationRequested) PumpPreviews(); }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        finally { if (cancel.IsCancellationRequested && resumePreviews) Requeue(request); previewWorkers--; PumpPreviews(); }
     }
     void Requeue(PreviewRequest request) { if (LibraryList.Children.Contains(request.Row)) previewQueue.Insert(0, request); }
     void PreviewFailed(PreviewRequest request, string reason)
@@ -179,12 +146,13 @@ public partial class MainWindow
         var cache = Path.Combine(data, "Thumbnails"); Directory.CreateDirectory(cache);
         string path = Path.Combine(cache, PreviewKey(file) + ".png");
         if (await Decode(path, true) is { } cached) { Show(cached); return true; }
-        if (cancel.IsCancellationRequested) { Requeue(request); return false; }
+        if (cancel.IsCancellationRequested) return false;
         string temp = Path.Combine(cache, PreviewKey(file) + "-" + Guid.NewGuid().ToString("N")[..8] + ".tmp.png");
         try
         {
             var r = await Backend.Run(Backend.Resolve(settings.FfmpegPath), ["-v", "error", "-y", "-i", file.Path, "-frames:v", "1", "-vf", "scale=240:-1", temp], 30, ProcessPriorityClass.BelowNormal);
             if (r.Code != 0 || !File.Exists(temp) || new FileInfo(temp).Length == 0) { PreviewFailed(request, "FFmpeg could not read a frame (exit " + r.Code + "): " + r.Text); return false; }
+            if (cancel.IsCancellationRequested || !File.Exists(file.Path)) return false;
             File.Move(temp, path, true);
         }
         finally { try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
@@ -209,7 +177,7 @@ public partial class MainWindow
             return null;
         }
     });
-    async Task LoadDetails(CaptureFile file, TextBlock target)
+    async Task LoadDetails(CaptureFile file, TextBlock target, CancellationToken cancel)
     {
         try
         {
@@ -228,13 +196,15 @@ public partial class MainWindow
                 {
                     var r = await Backend.Run(Path.Combine(Path.GetDirectoryName(Backend.Resolve(settings.FfmpegPath))!, "ffprobe.exe"), ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", file.Path], 30, ProcessPriorityClass.BelowNormal);
                     if (r.Code != 0 || (known = Parse(r.Text)) == null) return; // keeps size and date; an unreadable cache entry is replaced below
-                    await File.WriteAllTextAsync(path, r.Text);
+                    if (cancel.IsCancellationRequested || !File.Exists(file.Path)) return;
+                    await WriteMetadata(path, r.Text, cancel);
                 }
+                if (!cancel.IsCancellationRequested) durations[file.Path] = known.Value.Seconds;
                 detail = $"{known.Value.Width} × {known.Value.Height}   ·   {TimeSpan.FromSeconds(known.Value.Seconds):hh\\:mm\\:ss}";
             }
             target.Text = detail + $"   ·   {file.Bytes / 1048576d:0.0} MB   ·   {file.Date:g}";
         }
-        catch (Exception e) when (e is IOException or ArgumentException or InvalidOperationException or TimeoutException or NotSupportedException or OutOfMemoryException or System.ComponentModel.Win32Exception) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or OverflowException or FormatException or ArgumentException or InvalidOperationException or TimeoutException or NotSupportedException or OutOfMemoryException or System.ComponentModel.Win32Exception) { }
     }
     // Delete = move this one file to the Recycle Bin after an explicit confirmation naming it. Success is reported only when
     // the file is really gone; locked or missing files give a clear message and the list is refreshed.
@@ -242,7 +212,7 @@ public partial class MainWindow
     {
         string kind = file.Image ? "image" : "clip";
         if (!QuietDialog.Confirm(this, "Delete " + kind, $"Move this {kind} to the Recycle Bin?\n\n{file.Name}\n{Path.GetDirectoryName(file.Path)}", "Move to Recycle Bin")) return; // FRAME's own dialog: no system sound
-        _ = Act(async () => { Notify(await DeleteCapture(file.Path) is { } error ? error : $"Moved to the Recycle Bin · {file.Name}"); await RefreshLibrary(); });
+        _ = Act(() => RemoveFiles([file]));
     }
     internal static async Task<string?> DeleteCapture(string path)
     {
@@ -265,7 +235,7 @@ public partial class MainWindow
     {
         var dialog = new Window { Title = "FRAME · Rename capture", Width = 500, Height = 190, Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
         var panel = new StackPanel { Margin = new Thickness(20) }; var text = Field(Path.GetFileNameWithoutExtension(file.Path)); TooltipPolish.Describe(text, "Enter the new capture file name"); panel.Children.Add(text);
-        panel.Children.Add(ActionButton("Rename", async () => await Act(async () => { string name = text.Text.Trim(); if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith('.')) throw new ArgumentException("Enter a valid filename."); File.Move(file.Path, Path.Combine(Path.GetDirectoryName(file.Path)!, name + Path.GetExtension(file.Path))); dialog.Close(); await RefreshLibrary(); }))); dialog.Content = panel; dialog.ShowDialog();
+        panel.Children.Add(ActionButton("Rename", async () => await Act(async () => { string name = text.Text.Trim(); if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith('.')) throw new ArgumentException("Enter a valid filename."); string next = Path.Combine(Path.GetDirectoryName(file.Path)!, name + Path.GetExtension(file.Path)); RenameCapture(file, next); dialog.Close(); await RefreshLibrary(); }))); dialog.Content = panel; dialog.ShowDialog();
     }
 }
 

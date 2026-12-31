@@ -74,7 +74,7 @@ public sealed class CinematicReplaySlider : Control
 
     double X0 => Inset;
     double X1 => Math.Max(X0 + 1, ActualWidth - Inset);
-    double XFor(int i) => X0 + (X1 - X0) * i / Math.Max(1, values.Length - 1);
+    internal double XFor(int i) => X0 + (X1 - X0) * i / Math.Max(1, values.Length - 1);
     int IndexFor(double x) => (int)Math.Round(Math.Clamp((x - X0) / (X1 - X0), 0, 1) * (values.Length - 1), MidpointRounding.AwayFromZero);
     double HandleX => IsDragging ? dragX : XFor(index);
 
@@ -86,7 +86,7 @@ public sealed class CinematicReplaySlider : Control
     }
     void Cancel() { ReleaseMouseCapture(); index = Math.Max(0, Array.IndexOf(values, committed)); Previewed?.Invoke(Seconds); InvalidateVisual(); }
     void Step(int to) { if (IsDragging) Cancel(); to = Math.Clamp(to, 0, values.Length - 1); if (to == index) return; index = to; Previewed?.Invoke(Seconds); InvalidateVisual(); Commit(); }
-    void MoveTo(double x)
+    internal void MoveTo(double x)
     {
         dragX = Math.Clamp(x, X0, X1); int next = IndexFor(dragX);
         if (next != index) { index = next; Previewed?.Invoke(Seconds); }
@@ -95,13 +95,21 @@ public sealed class CinematicReplaySlider : Control
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e); e.Handled = true; keyboardCue = false;
+        BeginDrag(e.GetPosition(this).X);
+    }
+    internal void BeginDrag(double x)
+    {
         if (!IsEnabled) return; Focus(); if (!CaptureMouse()) return;
-        MoveTo(e.GetPosition(this).X);
+        MoveTo(x);
     }
     protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (IsMouseCaptured) MoveTo(e.GetPosition(this).X); }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e); e.Handled = true;
+        FinishDrag();
+    }
+    internal void FinishDrag()
+    {
         if (!IsMouseCaptured) return;
         finishing = true; ReleaseMouseCapture(); finishing = false; InvalidateVisual(); Commit();
     }

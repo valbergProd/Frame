@@ -37,6 +37,8 @@ public sealed class TrimTimeline : FrameworkElement
     double X(double t) => selection == null ? HandleWidth : HandleWidth + t / selection.Duration * Width0;
     double T(double x) => selection == null ? 0 : Math.Clamp((x - HandleWidth) / Width0 * selection.Duration, 0, selection.Duration);
 
+    internal BitmapSource? Waveform { get; set; }
+    internal double[] Moments { get; set; } = [];
     protected override void OnRender(DrawingContext dc)
     {
         if (selection == null || ActualWidth <= 2 * HandleWidth) return;
@@ -58,11 +60,22 @@ public sealed class TrimTimeline : FrameworkElement
         if (s > strip.Left) dc.DrawRectangle(Dim, null, new Rect(strip.Left, strip.Top, s - strip.Left, Strip));
         if (e < strip.Right) dc.DrawRectangle(Dim, null, new Rect(e, strip.Top, strip.Right - e, Strip));
         var accent = (Brush)FindResource("Accent"); var text = (Brush)FindResource("Text"); var muted = (Brush)FindResource("Muted");
+        if (Waveform != null)
+        {
+            var band = new Rect(strip.X, strip.Bottom-23, strip.Width, 22);
+            dc.DrawRectangle(Shadow,null,band); dc.DrawImage(Waveform,band);
+        }
         var edge = new Pen(accent, 2); edge.Freeze();
         dc.DrawLine(edge, new Point(s, strip.Top + 1), new Point(e, strip.Top + 1));
         dc.DrawLine(edge, new Point(s, strip.Bottom - 1), new Point(e, strip.Bottom - 1));
         Handle(dc, s - HandleWidth, accent, hover == Part.Start || dragging == Part.Start, true);
         Handle(dc, e, accent, hover == Part.End || dragging == Part.End, false);
+        foreach (double moment in Moments.Where(t => t >= 0 && t <= selection.Duration))
+        {
+            double x = X(moment);
+            dc.DrawRectangle(Brushes.Gold, null, new Rect(x-1, Top, 2, Strip));
+            dc.DrawEllipse(Brushes.Gold, null, new Point(x, Top), 4, 4);
+        }
         double p = X(Math.Clamp(position, 0, selection.Duration));
         dc.DrawRectangle(Shadow, null, new Rect(p - 1.5, strip.Top - 3, 3, Strip + 6));
         dc.DrawRectangle(text, null, new Rect(p - .75, strip.Top - 3, 1.5, Strip + 6));

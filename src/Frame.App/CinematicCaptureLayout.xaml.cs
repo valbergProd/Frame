@@ -240,7 +240,7 @@ partial class CinematicCaptureLayout : ICaptureLayout, IDecorativeClient
             ManualTimer.Text = v.ManualElapsed; PauseButton.Content = v.PauseLabel;
             PauseButton.ToolTip = v.ManualPaused ? "Continue the current manual recording" : "Pause without ending this recording";
 
-            SaveTitle.Text = v.SaveTitle; SaveButton.IsEnabled = v.SaveEnabled; SaveButton.ToolTip = v.SaveTooltip.Length > 0 ? v.SaveTooltip : null;
+            SaveTitle.Text = v.SaveTitle; System.Windows.Automation.AutomationProperties.SetName(SaveButton, v.SaveTitle); SaveButton.IsEnabled = v.SaveEnabled; SaveButton.ToolTip = v.SaveTooltip.Length > 0 ? v.SaveTooltip : null;
 
             Chip(ShadowChip, ShadowKey, v.ShadowHotkey); Chip(SaveChip, SaveKey, v.SaveHotkey);
             SaveKeyLabel.Text = v.SaveHotkeyLabel.Length > 0 ? v.SaveHotkeyLabel : "Hotkey for saving the " + v.Duration;

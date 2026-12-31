@@ -18,6 +18,7 @@ public static partial class MediaExport
             ReplayLogic.RequireCoverage(segments, new TimeRange(Math.Max(baseStart, ranges[0].Start), Math.Min(end, segments[^1].End)));
         var dir = Path.Combine(p.Folder, "manual-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
         var stillTask = p.CaptureStillAsync(Path.Combine(dir, "still.png"));
+        string layout = p.AudioLayout;
         var audioTask = p.Audio?.SnapshotAsync(Path.Combine(dir, "pending-audio.f32")) ?? Task.FromResult<AudioPipe.Snapshot?>(null);
         var (lines, shift) = await ExactLines(exe, segments, dir); int closedLines = lines.Count;
         if (p.OpenSegment() is { } open)
@@ -73,10 +74,10 @@ public static partial class MediaExport
                         ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", joined]);
                     recordedAudio = probe.Code == 0 && probe.Text.Trim() == "audio";
                 }
-                string oldAudio = recordedAudio ? $"[{recordedIndex}:a]" : "anullsrc=r=48000:cl=stereo,";
+                string oldAudio = recordedAudio ? $"[{recordedIndex}:a]" : "anullsrc=r=48000:cl=" + (layout + ",");
                 if (pcm != null && pcm.Start < end && pcm.End > timelineStart)
                 {
-                    int pcmIndex = input++; args.AddRange(["-f", "f32le", "-ar", "48000", "-ch_layout", "stereo", "-i", pcm.Path]);
+                    int pcmIndex = input++; args.AddRange(["-f", "f32le", "-ar", "48000", "-ch_layout", layout, "-i", pcm.Path]);
                     double prefix = Math.Max(0, pcm.Start - timelineStart), skip = Math.Max(0, timelineStart - pcm.Start);
                     graph.Add($"[{pcmIndex}:a]atrim=start={Backend.F(skip)},asetpts=PTS-STARTPTS[recent]");
                     if (prefix > .0001)
@@ -100,15 +101,17 @@ public static partial class MediaExport
             }
             graph.Add(string.Concat(Enumerable.Range(0, ranges.Count).Select(i => $"[v{i}]" + (p.HasAudio ? $"[a{i}]" : "")))
                 + $"concat=n={ranges.Count}:v=1:a={(p.HasAudio ? 1 : 0)}[v]" + (p.HasAudio ? "[a]" : ""));
+            if (p.SeparateAudio) graph.Add(StemGraph("[a]", settings));
             args.AddRange(["-filter_complex", string.Join(';', graph), "-map", "[v]"]);
-            if (p.HasAudio) args.AddRange(["-map", "[a]"]);
+            if (p.SeparateAudio) MapStems(args);
+            else if (p.HasAudio) args.AddRange(["-map", "[a]"]);
             double expected = ranges.Sum(r => r.End - r.Start); string chunk = Path.Combine(dir, "recording.mp4");
             AddEncoding(args, settings, p); args.AddRange(["-r", settings.Fps.ToString(), "-t", Backend.F(expected), chunk]);
             var result = await Backend.Run(exe, args, 3600, Background);
             if (result.Code != 0) throw new IOException("Recording export failed. Recovery files retained. " + result.Text);
             string? problem = await FileProblem(exe, chunk, expected, settings.Fps, p.HasAudio, .15);
             if (problem != null) throw new IOException("Recording verification failed: " + problem + ". Recovery files retained.");
-            string output = await Finalize(exe, settings, dir, [chunk], label);
+            string output = await Finalize(exe, settings, dir, [chunk], label, expected, p.SeparateAudio);
             DiagnosticLog.Write("manual-save", $"Saved {expected:0.00} s including a still tail; {ranges.Count} recording intervals; pending audio preserved when available.");
             return output;
         }

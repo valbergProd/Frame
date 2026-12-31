@@ -31,12 +31,31 @@ public static class Screenshot
         };
         return overlay.ShowDialog() == System.Windows.Forms.DialogResult.OK ? overlay.Selection : null;
     }
-    public static string Save(Box bounds, string directory, bool clipboard = true)
+    public static async Task<(string Path, bool Copied)> Save(Box bounds, string directory, bool clipboard = true)
     {
         using var bmp = Grab(bounds); string path = Files.Reserve(directory, "Screenshot", "png");
         try { using var stream = File.Open(path, FileMode.Truncate); bmp.Save(stream, D.Imaging.ImageFormat.Png); stream.Flush(true); }
         catch { File.Delete(path); throw; }
-        if (clipboard) System.Windows.Clipboard.SetImage(Source(bmp)); return path;
+        if (!clipboard) return (path, false);
+        try
+        {
+            var image = Source(bmp);
+            await CopyWithRetry(() => System.Windows.Clipboard.SetImage(image));
+            return (path, true);
+        }
+        catch (Exception e) when (e is System.Runtime.InteropServices.ExternalException or InvalidOperationException or IOException)
+        {
+            DiagnosticLog.Warning("screenshot", "Saved, but clipboard copy failed", e);
+            return (path, false);
+        }
+    }
+    internal static async Task CopyWithRetry(Action copy)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { copy(); return; }
+            catch (System.Runtime.InteropServices.COMException) when (attempt < 5) { await Task.Delay(60); }
+        }
     }
 }
 

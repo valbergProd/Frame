@@ -37,12 +37,16 @@ public static class ShareExportJob
         return parts.Length == 2 && double.TryParse(parts[0], CultureInfo.InvariantCulture, out var a) && double.TryParse(parts[1], CultureInfo.InvariantCulture, out var b) && b > 0 ? a / b : 0;
     }
 
+    internal static string CacheKey(string file, long length, long ticks) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(file + length + ticks)))[..20];
+
     // Single still for the framing preview, written to the cache only when the Share window opens.
     public static async Task<string?> PreviewFrame(string ffmpeg, string file, double at, string cacheFolder)
     {
         Directory.CreateDirectory(cacheFolder);
         var info = new FileInfo(file);
-        string path = Path.Combine(cacheFolder, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(file + info.LastWriteTimeUtc.Ticks + "@" + Backend.F(at))))[..24] + "-share.jpg");
+        string frame = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Backend.F(at))))[..12];
+        string path = Path.Combine(cacheFolder, $"{CacheKey(file, info.Length, info.LastWriteTimeUtc.Ticks)}-share-{frame}.jpg");
         if (File.Exists(path)) return path;
         var r = await Backend.Run(ffmpeg, ["-v", "error", "-y", "-ss", Backend.F(Math.Max(0, at)), "-i", file, "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", path], 20);
         return r.Code == 0 && File.Exists(path) ? path : null;
@@ -59,7 +63,7 @@ public static class ShareExportJob
         {
             Directory.CreateDirectory(cacheFolder); Prune(cacheFolder);
             var info = new FileInfo(file);
-            string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(file + info.Length + info.LastWriteTimeUtc.Ticks)))[..20];
+            string key = CacheKey(file, info.Length, info.LastWriteTimeUtc.Ticks);
             string Still(int i) => Path.Combine(cacheFolder, $"{key}-tl{count}-{i}.jpg");
             for (int first = 0; first < count; first += 5)
             {
@@ -119,13 +123,14 @@ public static class ShareExportJob
     };
 
     // target: an exact file chosen in a Save As dialog (replace = the user confirmed replacing it); otherwise a new unique
-    // name is reserved in request.OutputFolder. lowImpact (capture running): Idle priority and at most two threads.
+    // name is chosen at publication in request.OutputFolder. lowImpact (capture running): Idle priority and at most two threads.
     public static async Task<string> Run(string ffmpeg, ExportRequest request, Encoder encoder, string label, IProgress<(ExportStage Stage, double Fraction)> progress, CancellationToken cancel, string? target = null, bool replace = false, bool lowImpact = false)
     {
         if (!await Gate.WaitAsync(0, CancellationToken.None)) throw new InvalidOperationException("Another export is already running.");
-        string? partial = null, reserved = null, final = null;
+        string? partial = null;
         try
         {
+            cancel.ThrowIfCancellationRequested();
             progress.Report((ExportStage.Preparing, 0));
             if (!File.Exists(request.Source)) throw new FileNotFoundException("The recording is no longer available.", request.Source);
             var plan = ExportPlanner.Plan(request);
@@ -133,19 +138,15 @@ public static class ShareExportJob
             long need = ExportPlanner.EstimateBytes(request, plan, new FileInfo(request.Source).Length);
             long free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(request.OutputFolder))!).AvailableFreeSpace;
             if (free < need) throw new IOException($"Not enough free space: about {need / 1048576d:0} MB needed, {free / 1048576d:0} MB available.");
-            // Reserve the final name first (CreateNew), so no existing file can ever be overwritten.
-            if (target == null) final = reserved = Files.Reserve(request.OutputFolder, label, "mp4");
-            else
+            string? final = target == null ? null : Path.GetFullPath(target);
+            if (final != null)
             {
-                final = Path.GetFullPath(target);
-                if (string.Equals(final, Path.GetFullPath(request.Source), StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Choose a different name: the clip cannot replace its own recording.");
-                // A new name is reserved (CreateNew) like automatic saves; an existing file is only replaced after the user confirmed it, and only after verification.
-                if (!File.Exists(final)) { using (new FileStream(final, FileMode.CreateNew)) { } reserved = final; }
-                else if (!replace) throw new IOException("A file with that name already exists.");
+                if (string.Equals(final, Path.GetFullPath(request.Source), StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("Choose a different name: the clip cannot replace its own recording.");
+                if (!replace && File.Exists(final)) throw new IOException("A file with that name already exists.");
             }
-            partial = Path.Combine(request.OutputFolder, "." + Path.GetFileNameWithoutExtension(final) + ".partial.mp4");
-            if (File.Exists(partial)) File.Delete(partial);
-            var args = ExportPlanner.Arguments(request, plan, plan.StreamCopy ? "copy" : encoder.Id, encoder.Hardware, partial, lowImpact ? 2 : 0);
+            partial = Files.ReservePartial(request.OutputFolder);
+            var args = ExportPlanner.Arguments(request, plan, plan.StreamCopy ? "copy" : encoder.Id, encoder.Hardware, partial, lowImpact ? 2 : 0, reservedOutput: true);
             cancel.ThrowIfCancellationRequested();
             progress.Report((ExportStage.Encoding, 0));
             using (var p = Backend.Start(ffmpeg, args))
@@ -167,16 +168,16 @@ public static class ShareExportJob
             if (made.Width != plan.Width || made.Height != plan.Height) throw new IOException($"Export produced {made.Width} × {made.Height} instead of {plan.Width} × {plan.Height}.");
             if (request.Media.HasAudio && !made.HasAudio) throw new IOException("The exported file lost its audio track.");
             if (Math.Abs(made.Duration - plan.Duration) > Math.Max(.5, plan.Duration * .02)) throw new IOException("The exported duration does not match the recording.");
-            File.Move(partial, final, true); // replaces our own empty reservation, or a file the user chose to replace
+            cancel.ThrowIfCancellationRequested();
+            if (final == null) final = Files.PublishVideo(partial, label);
+            else File.Move(partial, final, replace);
             partial = null;
             progress.Report((ExportStage.Completed, 1));
-            reserved = null; return final;
+            return final;
         }
         finally
         {
-            foreach (var leftover in new[] { partial, reserved })
-                try { if (leftover != null && File.Exists(leftover) && (leftover == partial || new FileInfo(leftover).Length == 0)) File.Delete(leftover); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Trace.WriteLine("Export cleanup pending: " + leftover); }
+            if (partial != null) TryDelete(partial);
             Gate.Release();
         }
     }

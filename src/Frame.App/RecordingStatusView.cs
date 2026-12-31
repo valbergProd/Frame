@@ -107,6 +107,11 @@ public partial class MainWindow
         }
         string report = $"FRAME {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)} · {Environment.OSVersion.VersionString}{Environment.NewLine}{f.At:O} · {f.Kind} · {f.Explanation}{Environment.NewLine}{f.Details}{Environment.NewLine}Logs: Settings › Advanced › Open log folder (Export diagnostics creates a ZIP for a bug report)";
         var copy = ActionButton("Copy details", () => { Clipboard.SetText(report); Notify("Diagnostic details copied."); }); TooltipPolish.Describe(copy, "Copy a short report for a bug report"); actionsRow.Children.Add(copy);
+        if (!faultResolved)
+        {
+            actionsRow.Children.Add(ActionButton("Recovery Center", ShowRecovery));
+            actionsRow.Children.Add(ActionButton("Recording check", () => HealthClick(this, new RoutedEventArgs())));
+        }
         var dismiss = ActionButton("Dismiss", () => { faultDismissed = true; SaveRecordingStatus(); UpdateFailurePanel(); }); TooltipPolish.Describe(dismiss, "Hide this message; the log keeps it"); actionsRow.Children.Add(dismiss);
         body.Children.Add(actionsRow);
         var technical = new Expander { Header = "Technical details", Margin = new Thickness(0, 10, 0, 0), FontSize = 12 };

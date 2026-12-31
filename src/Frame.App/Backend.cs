@@ -118,14 +118,20 @@ public static class Backend
         : encoderId.EndsWith("_amf") ? ["-usage", "lowlatency"]
         : encoderId == "libx264" ? ["-tune", "zerolatency"] : [];
     public static string F(double n) => n.ToString("0.######", CultureInfo.InvariantCulture);
-    public static async Task Verify(string ffmpeg, string file)
+    public static async Task Verify(string ffmpeg, string file, double? expectedVideoSeconds = null)
     {
         if (!File.Exists(file) || new FileInfo(file).Length < 256) throw new IOException("The exported file is empty.");
         var probe = Path.Combine(Path.GetDirectoryName(ffmpeg)!, "ffprobe.exe");
-        var r = await Run(probe, ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", file]);
+        var r = await Run(probe, ["-v", "error", "-show_entries", "stream=codec_type,width,height,duration:format=duration", "-of", "json", file]);
         if (r.Code != 0) throw new IOException("File verification failed: " + r.Text);
         using var doc = JsonDocument.Parse(r.Text);
-        if (!doc.RootElement.GetProperty("streams").EnumerateArray().Any(s => s.GetProperty("codec_type").GetString() == "video")) throw new IOException("No video stream was saved.");
+        var video = doc.RootElement.GetProperty("streams").EnumerateArray().FirstOrDefault(s => s.GetProperty("codec_type").GetString() == "video");
+        if (video.ValueKind == JsonValueKind.Undefined) throw new IOException("No video stream was saved.");
+        // A damaged middle segment can make concat return success after just the first few seconds.
+        if (expectedVideoSeconds is double expected &&
+            (!video.TryGetProperty("duration", out var value) || !double.TryParse(value.GetString(), CultureInfo.InvariantCulture, out double actual)
+             || !double.IsFinite(actual) || Math.Abs(actual - expected) > .25))
+            throw new IOException($"The exported video does not match the requested duration ({expected:0.00} s).");
         if (!double.TryParse(doc.RootElement.GetProperty("format").GetProperty("duration").GetString(), CultureInfo.InvariantCulture, out var duration) || duration <= 0) throw new IOException("The saved video has no duration.");
         var decode = await Run(ffmpeg, ["-v", "error", "-i", file, "-frames:v", "1", "-f", "null", "-"]);
         if (decode.Code != 0) throw new IOException("The first video frame could not be decoded.");
@@ -144,6 +150,8 @@ public sealed class CapturePipeline : IAsyncDisposable
     // Media time "now": gfxcapture timestamps follow the wall clock (measured), but frames arrive only when the screen
     // changes, so ffmpeg's progress stalls on a still screen. Extend from the last delivered frame with elapsed time.
     public double LiveEdge => Frames == 0 ? 0 : Volatile.Read(ref lastFramePosition) + IdleProgressSeconds;
+    internal bool SeparateAudio { get; init; }
+    internal string AudioLayout => audio?.Layout ?? (SeparateAudio ? "quad" : "stereo");
     public bool HasAudio => HasAudioOverride ?? audio != null;
     internal bool? HasAudioOverride { get; set; } // media tests: synthetic segments carry audio without a live audio pipe
     public bool StorageFailed => storageFailed;
@@ -266,13 +274,13 @@ public sealed class CapturePipeline : IAsyncDisposable
         var origin = Origin = TimelineOrigin.Now();
         if (settings.DesktopAudio || settings.Microphone)
         {
-            audio = new AudioPipe(settings, origin.Timestamp); audio.StatusChanged += () => AudioChanged?.Invoke();
-            // -ch_layout stereo (not -ac 2): same stream, without FFmpeg's "Guessed Channel Layout" warning in every report.
-            args.AddRange(["-thread_queue_size", "128", "-analyzeduration", "0", "-probesize", "32", "-f", "f32le", "-ar", "48000", "-ch_layout", "stereo", "-i", audio.PipePath]);
+            audio = new AudioPipe(settings, origin.Timestamp, SeparateAudio); audio.StatusChanged += () => AudioChanged?.Invoke();
+            // The pipe and pending PCM snapshot use the same channel layout.
+            args.AddRange(["-thread_queue_size", "128", "-analyzeduration", "0", "-probesize", "32", "-f", "f32le", "-ar", "48000", "-ch_layout", audio.Layout, "-i", audio.PipePath]);
         }
         args.AddRange(["-filter_complex", Graph(origin: origin), "-map", "[v]"]);
         if (targets.Length == 1) args.AddRange(["-fps_mode", "cfr", "-r", settings.Fps.ToString()]);
-        if (audio != null) args.AddRange(["-map", "0:a", "-c:a", "aac", "-b:a", "192k", "-af", "aresample=async=1:first_pts=0"]);
+        if (audio != null) args.AddRange(["-map", "0:a", "-c:a", "aac", "-b:a", SeparateAudio ? "384k" : "192k", "-af", "aresample=async=1:first_pts=0"]);
         args.AddRange(Backend.VideoArgs(encoder, settings));
         // With audio: after a still screen FFmpeg fills the gap with duplicated video frames in one burst while the audio
         // for that time follows from the AudioPipe spool. The muxer must wait for that audio (default: only 10 s), or the

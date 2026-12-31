@@ -16,7 +16,7 @@ public partial class MainWindow
     RegionFrame? dragFrame;
     RecordingChip? dragChip;
     RecordingInputHook? dragInput;   // a click inside the red frame saves, Esc cancels (low-level hooks, only while recording)
-    bool dragRecording, dragCancel;
+    bool dragRecording;
     System.Windows.Controls.TextBlock? dragVideoTitle; // the page's button text (Stop recording while recording)
     internal bool AdvancedRecording => dragRecording;
     internal CaptureCoordinator AdvancedEngine => videoEngine ??= CreateVideoEngine();
@@ -26,28 +26,57 @@ public partial class MainWindow
         var created = new CaptureCoordinator(Path.Combine(data, "Recovery")) { FastFinish = true };   // finished recordings are saved by stream copy (see CaptureCoordinator.FastFinish)
         created.FaultRaised += f => Dispatcher.InvokeAsync(() => { if (created == videoEngine) OnVideoFault(f); else DiagnosticLog.Warning("advanced-video", "A recording that was being saved reported a fault: " + f.Explanation); });
         created.Notice += s => Dispatcher.InvokeAsync(() => { if (created == videoEngine) Notify(s); });
-        created.SaveProgress += (f, s) => Dispatcher.InvokeAsync(() => ReportSaveProgress(f, s));
+        created.SaveProgress += (f, s) => Dispatcher.InvokeAsync(() => ReportSaveProgress(created, f, s));
         return created;
     }
 
-    // Saving a finished recording takes time (the whole recording is joined and encoded again), and it must never hold anything else up. The engine that recorded is retired: it finishes and saves on its own, in the background, and the next recording gets a fresh engine
-    // instance at once (a new FFmpeg process; the old one has already stopped capturing). Retired engines are released when they are done; closing FRAME waits for them.
-    readonly List<CaptureCoordinator> retiredEngines = [];
+    // Only the newest pending job drives the panel. Results are ordered by request, not completion.
+    sealed class VideoSave(CaptureCoordinator engine, long id)
+    {
+        public CaptureCoordinator Engine { get; } = engine;
+        public long Id { get; } = id;
+        public double Progress;
+        public string Text = "Saving the recording";
+    }
+    readonly List<VideoSave> saves = [];
     readonly List<Task> finalizing = [];
+    long lastResult;
+    VideoSave? visibleSave;
     // Progress bar for saving. The engine reports the stage it is in; between reports the bar creeps slowly toward the next
     // stage so it never looks stuck. Shown in the status row of the window while any recording is being saved.
     double saveShown, saveReported, saveCeiling; string saveText = ""; DispatcherTimer? saveTimer;
     internal double SaveProgressValue => saveShown;
-    void ReportSaveProgress(double fraction, string text)
+    void ReportSaveProgress(CaptureCoordinator engine, double fraction, string text)
     {
-        if (!AdvancedFinalizing) return;   // a late report of a save that is already finished
-        saveReported = Math.Max(saveReported, fraction); saveCeiling = Math.Min(.97, saveReported + (saveReported < .1 ? .08 : .22)); saveText = text; saveShown = Math.Max(saveShown, saveReported);
+        var job = saves.Find(j => j.Engine == engine);
+        if (job == null) return;
+        job.Progress = Math.Max(job.Progress, fraction);
+        job.Text = text;
+        if (job == visibleSave) RefreshSaveProgress();
+    }
+    void RefreshSaveProgress()
+    {
+        var job = saves.LastOrDefault();
+        if (visibleSave != job) saveShown = 0;
+        visibleSave = job;
+        savedHide?.Stop();
+        if (job == null)
+        {
+            saveTimer?.Stop(); saveTimer = null; saveReported = 0;
+            if (latestFile != null) ShowSavedVideo(latestFile);
+            else HideSavePanel();
+            return;
+        }
+        saveReported = job.Progress;
+        saveCeiling = Math.Min(.97, saveReported + (saveReported < .1 ? .08 : .22));
+        saveText = job.Text + (saves.Count > 1 ? $" ({saves.Count} pending)" : "");
+        saveShown = Math.Max(saveShown, saveReported);
         ShowSaveProgress();
     }
-    void BeginSaveProgress() { if (saveTimer == null) { saveShown = saveReported = 0; saveCeiling = .1; saveText = "Saving the recording"; } savedHide?.Stop(); ShowSaveProgress(); }
     void ShowSaveProgress()
     {
-        SavePanel.Visibility = System.Windows.Visibility.Visible; SaveProgressBar.Visibility = System.Windows.Visibility.Visible; SaveOpenButton.Visibility = SaveCloseButton.Visibility = System.Windows.Visibility.Collapsed;
+        SavePanel.Visibility = System.Windows.Visibility.Visible; SaveProgressBar.Visibility = System.Windows.Visibility.Visible; SaveTrimButton.Visibility = SaveFolderButton.Visibility = SaveOpenButton.Visibility = SaveCloseButton.Visibility = System.Windows.Visibility.Collapsed;
+        SaveProgressText.ToolTip = saveText;
         SaveProgressBar.Value = saveShown * 100; SaveProgressText.Text = $"{saveText} · {Math.Round(saveShown * 100)} %";
         saveTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         saveTimer.Tick -= SaveProgressTick; saveTimer.Tick += SaveProgressTick; saveTimer.Start();
@@ -57,58 +86,74 @@ public partial class MainWindow
         saveShown += (saveCeiling - saveShown) * .035; if (saveShown < saveReported) saveShown = saveReported;
         SaveProgressBar.Value = saveShown * 100; SaveProgressText.Text = $"{saveText} · {Math.Round(saveShown * 100)} %";
     }
-    void EndSaveProgress() { if (AdvancedFinalizing) return; saveTimer?.Stop(); saveTimer = null; saveShown = saveReported = 0; }   // the panel itself is changed by ShowSavedVideo / HideSavePanel when the result is reported
-
     // After a recording was saved, the same row offers to open the video. It stays until it is closed, until the next recording is being saved, or 45 seconds.
     string? savedVideoPath; DispatcherTimer? savedHide;
     internal string? SavedVideoPath => savedVideoPath;
     void ShowSavedVideo(string path)
     {
-        if (AdvancedFinalizing) return;   // another recording is being saved: its progress is shown
+        bool video = path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
+        SaveTrimButton.Visibility = video ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        SaveFolderButton.Visibility = System.Windows.Visibility.Visible;
+        SaveOpenButton.Content = video ? "Play" : "Open";
+        SaveOpenButton.ToolTip = video ? "Play this recording" : "Open this screenshot";
+        System.Windows.Automation.AutomationProperties.SetName(SaveOpenButton, (string)SaveOpenButton.ToolTip);
+        SaveProgressText.ToolTip = path;
         savedVideoPath = path; saveTimer?.Stop(); saveTimer = null;
         SavePanel.Visibility = System.Windows.Visibility.Visible; SaveProgressBar.Visibility = System.Windows.Visibility.Collapsed;
-        SaveProgressText.Text = "Saved · " + Path.GetFileName(path); SaveOpenButton.Visibility = SaveCloseButton.Visibility = System.Windows.Visibility.Visible;
+        SaveProgressText.Text = recent.FirstOrDefault()?.Title ?? "Saved"; SaveOpenButton.Visibility = SaveCloseButton.Visibility = System.Windows.Visibility.Visible;
         savedHide ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) }; savedHide.Tick -= SavedHideTick; savedHide.Tick += SavedHideTick; savedHide.Stop(); savedHide.Start();
     }
     void SavedHideTick(object? sender, EventArgs e) { savedHide?.Stop(); HideSavePanel(); }
-    void HideSavePanel() { if (AdvancedFinalizing) return; savedHide?.Stop(); savedVideoPath = null; SavePanel.Visibility = System.Windows.Visibility.Collapsed; }
+    void HideSavePanel() { if (saves.Count != 0) return; savedHide?.Stop(); savedVideoPath = null; SavePanel.Visibility = System.Windows.Visibility.Collapsed; }
     void SaveCloseClick(object sender, System.Windows.RoutedEventArgs e) => HideSavePanel();
     void SaveOpenClick(object sender, System.Windows.RoutedEventArgs e)
     {
-        if (savedVideoPath is not { } path) return;
-        try { if (!File.Exists(path)) { Notify("The video was moved or deleted."); HideSavePanel(); return; } System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { Notify("The video could not be opened: " + ex.Message); }
+        CaptureAction(savedVideoPath, "Open");
     }
 
     /// <summary>True while a retired engine is still saving a recording (diagnostics).</summary>
-    internal bool AdvancedFinalizing => finalizing.Any(task => !task.IsCompleted);
-    /// <summary>Waits until every recording that is being saved in the background is done (shutdown, diagnostics).</summary>
-    internal async Task AdvancedFinalized() { while (true) { finalizing.RemoveAll(task => task.IsCompleted); Task[] pending = finalizing.ToArray(); if (pending.Length == 0) return; await Task.WhenAll(pending); } }
-
-    /// <summary>
-    /// Stops the current recording without waiting for the file: the engine is retired and saves in the background. The returned task completes with the saved files (or throws what the save threw);
-    /// callers that report the result use it, nobody has to wait for it.
-    /// </summary>
-    Task<IReadOnlyList<string>> StopAdvancedRecordingInBackground(double trimEndSeconds = 0)
+    internal bool AdvancedFinalizing => saves.Count != 0;
+    internal async Task AdvancedFinalized()
     {
-        var engine = videoEngine; videoEngine = null; videoTimer?.Stop();
-        if (engine == null) return Task.FromResult<IReadOnlyList<string>>([]);
-        retiredEngines.Add(engine);
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        var result = SaveAndRelease(engine, watch, trimEndSeconds);
-        finalizing.Add(result); BeginSaveProgress();
-        _ = result.ContinueWith(done => { finalizing.Remove(done); retiredEngines.Remove(engine); EndSaveProgress(); }, TaskScheduler.FromCurrentSynchronizationContext());
-        return result;
+        while (finalizing.Count > 0)
+        {
+            var batch = finalizing.ToArray();
+            try { await Task.WhenAll(batch); }
+            finally { finalizing.RemoveAll(t => t.IsCompleted); }
+        }
     }
-    async Task<IReadOnlyList<string>> SaveAndRelease(CaptureCoordinator engine, System.Diagnostics.Stopwatch watch, double trimEndSeconds)
+
+    async Task SaveAndRelease(VideoSave job, bool cancelled)
     {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            var files = await engine.StopRecording(trimEndSeconds);
-            DiagnosticLog.Write("advanced-video", $"recording saved in the background: {files.Count} file(s), {watch.Elapsed.TotalSeconds:0.0} s from the stop");
-            return files;
+            await using var engine = job.Engine;
+            if (cancelled)
+            {
+                await engine.DiscardAdvanced();
+                if (job.Id > lastResult) { lastResult = job.Id; LastAdvancedVideo = null; }
+                Notify("Recording cancelled and discarded.");
+                return;
+            }
+            var files = await engine.StopRecording();
+            if (files.Count == 0) throw new IOException("No recording was saved.");
+            string file = files[0];
+            if (job.Id > lastResult) { lastResult = job.Id; LastAdvancedVideo = file; }
+            DiagnosticLog.Write("advanced-video", $"Recording saved in {watch.Elapsed.TotalSeconds:0.0} s");
+            RememberSave(job.Id, "Area video", files, job.Engine.SourceNames);
+            if (settings.ShowSaveNotifications) SaveOverlay.Present("Recording saved", "Advanced capture · " + Path.GetFileName(file), true);
+            _ = WarnIfBlackRecording(file);
         }
-        finally { try { await engine.DisposeAsync(); } catch (Exception e) when (e is IOException or InvalidOperationException or ObjectDisposedException) { } }
+        catch (Exception e)
+        {
+            if (job.Id > lastResult) { lastResult = job.Id; LastAdvancedVideo = null; }
+            string message = cancelled ? "Discard failed. Check Recovery files. " : "Recording could not be finalized. ";
+            DiagnosticLog.Error("advanced-video", message, e);
+            QuickNote(message + e.Message, false);
+            if (quitRequested) throw;
+        }
+        finally { saves.Remove(job); RefreshSaveProgress(); }
     }
     Encoder ChooseAdvancedEncoder() => encoders.FirstOrDefault(e => e.Id == settings.AdvancedEncoder) ?? encoders.FirstOrDefault(e => e.Id.StartsWith("h264") && e.Hardware) ?? encoders.FirstOrDefault() ?? new("libx264", "CPU · H.264", false, false);
 
@@ -127,6 +172,7 @@ public partial class MainWindow
         finally { restore(); }
         DiagnosticLog.Write("advanced-video", picked == null ? "drag video: cancelled" : "drag video: area chosen " + picked.Value.Area);
         if (picked is not { Frame: { } frame } chosen) return;
+        if (quitRequested) { frame.Dispose(); return; }
         try
         {
             var monitors = Native.Displays();
@@ -139,8 +185,12 @@ public partial class MainWindow
             frame.SetArea(shown, RegionFrame.Red); // green while dragging, red while recording
             dragFrame = frame; dragRecording = true;
             dragChip = new RecordingChip(async () => await RunQuick(QuickCaptureHotkeys.DragVideo)); dragChip.PlaceNear(shown); dragChip.Show();
-            dragCancel = false;
-            dragInput = new RecordingInputHook(shown, () => Dispatcher.InvokeAsync(async () => { try { await RunQuick(QuickCaptureHotkeys.DragVideo); } catch (Exception e) { DiagnosticLog.Warning("advanced-video", "Stopping by click failed", e); } }), () => Dispatcher.InvokeAsync(async () => { dragCancel = true; try { await RunQuick(QuickCaptureHotkeys.DragVideo); } catch (Exception e) { DiagnosticLog.Warning("advanced-video", "Cancelling the recording failed", e); } }));
+            // Ignore queued hook callbacks after this particular selection has stopped.
+            void Finish(bool cancel) => Dispatcher.InvokeAsync(() =>
+            {
+                if (dragRecording && dragFrame == frame) _ = StopDragVideo(cancel);
+            });
+            dragInput = new RecordingInputHook(shown, () => Finish(false), () => Finish(true));
             UpdateAdvancedVideoUi();
             Notify($"Recording the dragged area ({screen.Crop.Width}×{screen.Crop.Height}){(withSound ? " with sound" : settings.AdvancedRecordAudio ? " without sound (the sound could not be started)" : "")}. Right-click inside the red frame or press Enter (or use Stop beside it, or the shortcut) to save it; Esc cancels.");
         }
@@ -168,34 +218,18 @@ public partial class MainWindow
     }
 
     // Stops the dragged-area recording, removes the frame and the Stop chip, and reports where the video was saved.
-    async Task StopDragVideo()
+    Task StopDragVideo(bool cancelled = false)
     {
-        bool cancelled = dragCancel; dragCancel = false;
+        if (!dragRecording || videoEngine == null) return Task.CompletedTask;
+        var job = new VideoSave(videoEngine, ++saveSequence);
+        videoEngine = null;
         dragRecording = false; CloseDragFrame(); videoTimer?.Stop(); UpdateAdvancedVideoUi();
-        var pending = StopAdvancedRecordingInBackground();
-        Notify(cancelled ? "Cancelling the recording…" : "Saving the recording… you can go on; the file is written in the background.");
-        _ = ReportDragStop(pending, cancelled);
-        await Task.CompletedTask;
-    }
-
-    // Reports the result of the background save of a dragged-area recording (on the window thread).
-    async Task ReportDragStop(Task<IReadOnlyList<string>> pending, bool cancelled)
-    {
-        try
-        {
-            var files = await pending;
-            if (cancelled)
-            {
-                // Esc: the recording was stopped the normal way (the engine is not changed) and the file is now discarded.
-                foreach (var file in files) { try { File.Delete(file); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { DiagnosticLog.Warning("advanced-video", "The cancelled recording could not be deleted: " + file, e); } }
-                LastAdvancedVideo = null; Notify("Recording cancelled and discarded."); DiagnosticLog.Write("advanced-video", "drag video: cancelled with Esc, file discarded"); HideSavePanel();
-                return;
-            }
-            LastAdvancedVideo = files.Count > 0 ? files[0] : null;
-            if (files.Count > 0) { Notify("Recording saved to " + settings.QuickVideosDirectory + "."); ShowSavedVideo(files[0]); if (settings.ShowSaveNotifications) SaveOverlay.Present("Recording saved", "Advanced capture · " + Path.GetFileName(files[0]), true); _ = WarnIfBlackRecording(files[0]); }
-            else { Notify("No recording was saved."); HideSavePanel(); }
-        }
-        catch (Exception e) { HideSavePanel(); DiagnosticLog.Error("advanced-video", "The recording could not be finalized", e); QuickNote("The recording could not be finalized: " + e.Message, false); }
+        if (cancelled) job.Text = "Discarding the recording";
+        saves.Add(job); RefreshSaveProgress();
+        Notify(cancelled ? "Cancelling the recording…" : "Saving the recording in the background…");
+        finalizing.RemoveAll(t => t.IsCompletedSuccessfully);
+        finalizing.Add(SaveAndRelease(job, cancelled));
+        return Task.CompletedTask;
     }
     internal string? LastAdvancedVideo { get; private set; }
 
@@ -214,7 +248,7 @@ public partial class MainWindow
             if (black && warn)
             {
                 Notify(BlackRecording.Explanation);
-                SaveOverlay.Present("Recording is almost completely black", "Protected video (streaming services) is blanked by Windows for every screen recorder.", false);
+                SaveOverlay.Present("Recording is almost completely black", "Check the selected area and playback. Protected content may appear black.", false);
             }
             return black;
         }
@@ -242,10 +276,14 @@ public partial class MainWindow
     // FRAME is closing: a running Advanced capture recording is finalized and saved (inside the shutdown deadline), then its engine instance is released.
     async Task AdvancedVideoShutdown()
     {
-        if (dragRecording) { try { await StopDragVideo(); } catch (Exception e) { DiagnosticLog.Error("advanced-video", "Recording could not be finalized at exit", e); } }
+        // Wait for any in-flight area selection/start before releasing its engine. Quit blocks new requests.
+        if (dragRecording) await StopDragVideo();
+        await quickGate.WaitAsync();
+        quickGate.Release();
+        if (dragRecording) await StopDragVideo();
         CloseDragFrame(); videoTimer?.Stop();
-        await AdvancedFinalized();   // recordings that are being saved in the background are finished before FRAME closes
-        if (videoEngine != null) await videoEngine.DisposeAsync();
+        try { await AdvancedFinalized(); }
+        finally { if (videoEngine != null) await videoEngine.DisposeAsync(); }
     }
 }
 

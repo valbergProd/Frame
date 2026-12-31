@@ -1,3 +1,46 @@
+# FRAME 2.0.1 · Mono and stereo capture · 31 December 2026
+
+- Choose Stereo or Mono independently for desktop audio and the microphone. Advanced capture has its own desktop setting. Existing profiles keep stereo.
+- Recording check can flag one-sided audio. The sample recording uses the selected channels.
+- Mono sources are centered before mixing. All-mono recordings use a single audio channel. Separate manual tracks follow their individual selections.
+
+# FRAME 2.0.0 · Local editing and audio · 31 December 2026
+
+- Optional separate desktop and microphone tracks for standalone manual recording, plus a default stereo mix.
+- Audio waveform in Trim, per-source volume in Highlights and local export from multiple videos.
+- Size-limited export with resolution choices, a fixed privacy mask and selected-frame preview.
+- Named recording profiles load into Settings for review before applying.
+
+# FRAME 1.6.0 · Moments and highlights · 31 December 2026
+
+- Mark a moment during manual capture or in Trim. Suggested clips respect pauses and merge overlaps.
+- Edit, reorder and save clips individually or as a single local reel.
+- Optional Save before + after for Shadow adds 5, 10, 15 or 30 seconds.
+
+# FRAME 1.5.0 · Library and recovery · 31 December 2026
+
+- Search and filter a reusable collection of captures. Organize with favorites, colored tags and multi-select.
+- Include Advanced folders on request. Preview silently, inspect storage and clear preview files.
+- Recovery Center previews recorded intervals separately from raw material and saves verified copies.
+
+# FRAME 1.4.0 · Capture feedback · 31 December 2026
+
+- The save button shows available replay time, with the target and buffer state beside the capture controls.
+- Last capture lists recent results by display with playback, trimming and folder shortcuts.
+- Recording check shows active settings, storage estimates, optional audio meters and a five-second local recording with playback.
+- Low-space warnings and recovery actions explain what to do when recording is interrupted.
+- Keyboard shortcuts, focus cues and screen reader labels make capture controls easier to reach.
+
+# FRAME 1.3.1 · Recording and file safety · 31 December 2026
+
+- Failed sessions keep their recovery files after a reset or restart.
+- Save As confirms the final MP4 path and video exports use separate temporary files.
+- Final video verification rejects truncated exports after damaged recording segments.
+- Esc discards area recordings without publishing a video and reports incomplete cleanup.
+- Parallel saves keep separate progress and results, and both recording engines finalize independently on exit.
+- Replay saves keep the length requested at the time of the click and report partial success across displays.
+- Screenshots report clipboard failures separately from successful file saves.
+
 # FRAME 1.3.0 · Drag and copy text (OCR) and mouse shortcuts · 8 December 2026
 
 - Shortcuts can be mouse buttons: the middle button, Mouse 4 or 5 (alone or with Ctrl/Alt/Shift/Win), or two mouse buttons together (hold one, press the other); F1–F12 work on their own, including F12.

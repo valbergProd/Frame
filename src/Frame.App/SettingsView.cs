@@ -42,6 +42,12 @@ public partial class MainWindow
             _ => text
         }); return control;
     }
+    static ComboBox ChannelChoice(string name, bool mono)
+    {
+        var choice = Choice(["Stereo", "Mono"], mono ? 1 : 0);
+        System.Windows.Automation.AutomationProperties.SetName(choice, name);
+        return choice;
+    }
     static ComboBox Choice(string[] options, int index) { var c = new ComboBox { ItemsSource = options, SelectedIndex = Math.Max(0, index) }; return c; }
     // One settings row: label (with optional quiet hint) on the left, control on the right. Tooltips keep their 0.3.x wording.
     void Pair(Panel panel, string title, UIElement control, string hint = "", (string Heading, string Text)? info = null)
@@ -171,7 +177,7 @@ public partial class MainWindow
         foreach (var h in settings.Hotkeys.Where(h => !QuickCaptureHotkeys.IsQuick(h.Action)).OrderBy( /* the Advanced capture shortcuts are set on the Advanced capture page only (user, 2026-11-28); they stay in settings.Hotkeys, so conflicts are still checked */ h => h.Action switch { "Replay" => 0, "Shadow" => 1, "Record" => 2, "Pause" => 3, _ => 4 }))
         {
             var button = new Button { Content = FormatHotkey(h), Tag = h, HorizontalContentAlignment = HorizontalAlignment.Left, FontFamily = new FontFamily("Segoe UI Semibold"), Padding = new Thickness(14, 8, 14, 8), MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Left };
-            string title = h.Action switch { "Replay" => "Save shadow recording", "Shadow" => "Start / stop shadow recording", "Record" => "Start / stop manual recording", "Pause" => "Pause / resume recording", "Monitors" => "Open capture source", "Open" => "Show FRAME window", _ => h.Action };
+            string title = h.Action switch { "Replay" => "Save shadow recording", "Shadow" => "Start / stop shadow recording", "Record" => "Start / stop manual recording", "Pause" => "Pause / resume recording", "Moment" => "Mark moment in manual recording", "Latest" => "Open last capture", "Monitors" => "Open capture source", "Open" => "Show FRAME window", _ => h.Action };
             System.Windows.Automation.AutomationProperties.SetName(button, title + " hotkey. Click, then press the new key.");
             var note = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
             button.Click += (_, _) => BeginHotkeyEdit(button, note);
@@ -202,9 +208,12 @@ public partial class MainWindow
         var folderButtons = new StackPanel { Orientation = Orientation.Horizontal }; folderButtons.Children.Add(changeFolder); folderButtons.Children.Add(openFolder);
         var folderBox = new StackPanel(); folderBox.Children.Add(folderText); folderBox.Children.Add(folderButtons);
         Pair(page, "Capture folder", folderBox, "New recordings, replays and clips");
-        var recovery = ActionButton("Recovery files", () => OpenFolder(Path.Combine(data, "Recovery"))); recovery.HorizontalAlignment = HorizontalAlignment.Left;
+        int[] delays = [0, 5, 10, 15, 30];
+        var after = Choice(["Off", "+5 seconds", "+10 seconds", "+15 seconds", "+30 seconds"], Array.IndexOf(delays, settings.AfterSeconds));
+        Pair(page, "Save before + after", after, "Experimental · adds time after a replay request. Keep Shadow running until saved. Disk limits still apply.");
+        var recovery = ActionButton("Recovery Center", ShowRecovery); recovery.HorizontalAlignment = HorizontalAlignment.Left;
         Pair(page, "Recovery", recovery, "Segments kept after a failed session; may contain private content",
-            ("What is Recovery?", "FRAME may keep temporary video segments if a recording crashes or stops unexpectedly.\nUse Recovery files to access these files if you need to recover an unfinished recording.\nRecovery is not guaranteed, and these files may contain private footage."));
+            ("What is Recovery?", "FRAME may keep temporary video segments if a recording crashes or stops unexpectedly.\nOpen Recovery Center to preview and save a copy if you need to recover an unfinished recording.\nRecovery is not guaranteed, and these files may contain private footage."));
 
         var rec = Collapsible(page, "Recording", "Quality, history and sound");
         rec.Children.Add(MutedText("Apply settings restarts Shadow Recording with new capture settings (the replay length is kept, earlier footage restarts); stop manual recording first.", 11, new Thickness(0, 0, 0, 8)));
@@ -225,6 +234,12 @@ public partial class MainWindow
             Notify("Audio device list refreshed. Windows sound settings are unchanged."); return Task.CompletedTask;
         }));
         refresh.HorizontalAlignment = HorizontalAlignment.Left; Pair(rec, "Audio devices", refresh, "Listed only on request; Windows sound settings stay unchanged");
+        var desktopChannels = ChannelChoice("Desktop channels", settings.DesktopMono);
+        var micChannels = ChannelChoice("Microphone channels", settings.MicrophoneMono);
+        Pair(rec, "Desktop channels", desktopChannels, "Stereo keeps left and right separate. Mono centers sound in both ears.");
+        Pair(rec, "Microphone channels", micChannels, "Voice only in one ear? Choose Mono here and keep desktop audio in stereo.");
+        var split = Toggle("Keep desktop and microphone tracks", settings.SeparateAudio);
+        Pair(rec, "Separate audio", split, "Manual recording with both sources on and Shadow off. Also saves a stereo mix. Use Highlights to adjust levels. Other modes keep the mix.");
         var bitrate = Field(settings.BitrateMbps.ToString()); Pair(rec, "Video bitrate", bitrate, "2–200 Mbps");
         // Replay duration is set on the Capture page (the slider next to the stone); it is not repeated here (user, 2026-11-28).
         // Optional disk limit (2026-11-28): off = no budget; lower the recording quality if the buffer becomes too much for the PC.
@@ -260,6 +275,7 @@ public partial class MainWindow
         Pair(adv, "FFmpeg", ffmpegBox, "Leave blank to detect automatically");
         var choices = new[] { "Automatic · prefer H.264 hardware" }.Concat(encoders.Select(e => e.Name)).ToArray();
         var encoder = Choice(choices, encoders.FindIndex(e => e.Id == settings.Encoder) + 1); Pair(adv, "Video encoder", encoder, "Only encoders that passed a probe appear");
+        ProfileControls(rec, fps, resolution, bitrate, cursor, combined, split, after, encoder, budgetCheck, budget, desktopChannels, micChannels);
         // Diagnostics: the local log folder and a user-started, redacted ZIP for bug reports (DiagnosticsExport). No upload.
         var diagnosticsStatus = MutedText("", 11, new Thickness(0, 6, 0, 0)); diagnosticsStatus.Visibility = Visibility.Collapsed;
         var openLogs = ActionButton("Open log folder", OpenLogFolder); TooltipPolish.Describe(openLogs, "FRAME's diagnostic logs on this PC");
@@ -270,6 +286,9 @@ public partial class MainWindow
         Pair(adv, "Diagnostics", diagnosticsBox, "Logs stay on this PC. Export creates a ZIP you can attach to a bug report");
         adv.Children.Add(MutedText("Recovery segments are retained after a failure and removed after a successful session. The replay budget excludes segments pinned by recording or export. Export re-encodes with the selected encoder to trim paused intervals. HDR and tightly synchronized multi-display/audio workflows require further hardware validation.", 11, new Thickness(0, 10, 0, 0)));
 
+        TrackIndex("DesktopMono", desktopChannels); TrackIndex("MicrophoneMono", micChannels);
+        TrackToggle("SeparateAudio", split);
+        TrackIndex("AfterSeconds", after);
         TrackIndex("Fps", fps); TrackIndex("OutputHeight", resolution); TrackText("BitrateMbps", bitrate); TrackText("ReplayBudgetMb", budget); TrackToggle("ReplayBudgetEnabled", budgetCheck);
         Track("OutputDevice", outputDevice, () => outputDevice.SelectedIndex >= 0 ? outputs[outputDevice.SelectedIndex].Id : "", v => { int i = Array.FindIndex(outputs, d => d.Id == v); if (i >= 0) outputDevice.SelectedIndex = i; });
         Track("InputDevice", inputDevice, () => inputDevice.SelectedIndex >= 0 ? inputs[inputDevice.SelectedIndex].Id : "", v => { int i = Array.FindIndex(inputs, d => d.Id == v); if (i >= 0) inputDevice.SelectedIndex = i; });
@@ -285,6 +304,9 @@ public partial class MainWindow
         // new values (replay length kept) and still wait for a manual recording to end. On failure the draft stays pending.
         applySettings = async () => await Act(async () => {
             var next = CloneSettings(); next.FfmpegPath = ffmpeg.Text.Trim(); next.Encoder = encoder.SelectedIndex == 0 ? "auto" : encoders[encoder.SelectedIndex - 1].Id;
+            next.DesktopMono = desktopChannels.SelectedIndex == 1; next.MicrophoneMono = micChannels.SelectedIndex == 1;
+            next.SeparateAudio = split.IsChecked == true;
+            next.AfterSeconds = delays[after.SelectedIndex];
             next.CheckForUpdatesOnStartup = automaticUpdates.IsChecked == true;
             next.Fps = new[] { 30, 60, 120 }[fps.SelectedIndex]; next.OutputHeight = new[] { 0, 720, 1080, 1440, 2160 }[resolution.SelectedIndex];
             next.BitrateMbps = int.Parse(bitrate.Text); next.ReplayBudgetEnabled = budgetCheck.IsChecked == true; next.ReplayBudgetMb = budgetCheck.IsChecked == true || int.TryParse(budget.Text, out _) ? int.Parse(budget.Text) : settings.ReplayBudgetMb;

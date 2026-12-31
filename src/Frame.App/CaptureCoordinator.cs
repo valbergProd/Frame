@@ -3,6 +3,13 @@ using System.Text.Json;
 
 namespace Frame.App;
 
+public sealed class PartialSaveException(IReadOnlyList<string> saved, int total, string failed, Exception cause)
+    : IOException($"{saved.Count} of {total} saved. {failed} failed: {cause.Message}\nSaved: {string.Join(", ", saved)}", cause)
+{
+    public IReadOnlyList<string> Saved { get; } = saved.ToArray();
+    public int FailedIndex => Saved.Count;
+}
+
 public sealed class CaptureCoordinator : IAsyncDisposable
 {
     readonly SemaphoreSlim gate = new(1);
@@ -16,6 +23,7 @@ public sealed class CaptureCoordinator : IAsyncDisposable
     string exe = "";
     Settings settings = new();
     string? sessionRoot;
+    internal string? SessionRoot => sessionRoot;
     bool preserveRecovery;
     internal void PreserveRecovery() => preserveRecovery = true;
     /// <summary>
@@ -28,6 +36,13 @@ public sealed class CaptureCoordinator : IAsyncDisposable
     public event Action<double, string>? SaveProgress;
     public RecordingState State => machine.State;
     public bool Replay { get; private set; }
+    internal string[] SourceNames { get; private set; } = [];
+    internal int RetainedSeconds => retainSeconds;
+    // Applied by the ordinary maintenance tick. ReplayLogic.Trim still respects every recording pin.
+    internal void ReleaseExtraHistory()
+    {
+        if (Replay) retainSeconds = settings.ReplaySeconds;
+    }
     public bool Busy => pipelines.Count > 0;
     public IEnumerable<int> ProcessIds => pipelines.Where(p => p.Running).Select(p => p.ProcessId!.Value);
     internal IReadOnlyList<CapturePipeline> Pipelines => pipelines; // diagnostics
@@ -60,10 +75,11 @@ public sealed class CaptureCoordinator : IAsyncDisposable
     int retainSeconds;
     public void SetReplaySeconds(int seconds) { settings.ReplaySeconds = seconds; retainSeconds = Math.Max(retainSeconds, seconds); Changed?.Invoke(); }
     void Move(RecordingState state) { machine.Move(state); Changed?.Invoke(); }
-    async Task Ensure(Settings s, Encoder encoder, CaptureTarget[] targets)
+    async Task Ensure(Settings s, Encoder encoder, CaptureTarget[] targets, bool manual = false)
     {
         if (pipelines.Count > 0) return;
         var groups = CapturePlan.Groups(targets, s.Combined);
+        SourceNames = groups.Select(group => string.Join(" + ", group.Select(d => d.Name))).ToArray();
         s.Validate(); settings = s; retainSeconds = s.ReplaySeconds; exe = Backend.Resolve(s.FfmpegPath);
         Directory.CreateDirectory(s.OutputDirectory); CheckDisk();
         sessionRoot = Path.Combine(recovery, DateTime.Now.ToString("yyyyMMdd-HHmmss-") + Guid.NewGuid().ToString("N")[..8]); Directory.CreateDirectory(sessionRoot);
@@ -71,7 +87,7 @@ public sealed class CaptureCoordinator : IAsyncDisposable
         {
             for (int i = 0; i < groups.Length; i++)
             {
-                var pipeline = new CapturePipeline(exe, s, encoder, groups[i], sessionRoot, "Capture-" + (i + 1)); pipelines.Add(pipeline);
+                var pipeline = new CapturePipeline(exe, s, encoder, groups[i], sessionRoot, "Capture-" + (i + 1)) { SeparateAudio = manual && s.SeparateAudio && s.Microphone && s.DesktopAudio }; pipelines.Add(pipeline);
                 pipeline.AudioChanged += () => AudioStatusChanged?.Invoke();
                 if (ObserveReplayGame != null) { var history = new ReplayGameHistory(); history.Add(0, ObserveReplayGame(groups[i])); games[pipeline] = (groups[i], history); }
             }
@@ -86,7 +102,7 @@ public sealed class CaptureCoordinator : IAsyncDisposable
             if (State != RecordingState.Idle) return; Move(RecordingState.Starting);
             try
             {
-                bool shared = pipelines.Count > 0; await Ensure(s, encoder, targets); ranges.Clear(); open.Clear();
+                bool shared = pipelines.Count > 0; await Ensure(s, encoder, targets, manual: true); ranges.Clear(); open.Clear();
                 foreach (var p in pipelines) { ranges[p] = []; open[p] = shared ? p.LiveEdge : 0; }
                 Move(RecordingState.Recording); await Journal();
             }
@@ -112,6 +128,7 @@ public sealed class CaptureCoordinator : IAsyncDisposable
     {
         await gate.WaitAsync(); try
         {
+            if (enabled && pipelines.Any(p => p.SeparateAudio)) throw new InvalidOperationException("Finish the separate-track recording before starting Shadow.");
             if (enabled) await Ensure(s, encoder, targets); Replay = enabled;
             if (!enabled && State == RecordingState.Idle) await StopPipelines(true); Changed?.Invoke();
         }
@@ -155,7 +172,15 @@ public sealed class CaptureCoordinator : IAsyncDisposable
                 // Keep Shadow running, but release manual-only encoders before the full recording export.
                 if (!Replay) await Task.WhenAll(pipelines.Select(p => p.DisposeAsync().AsTask())); timeline.Add(Stage("capture stopped"));
                 var files = new List<string>();
-                foreach (var export in exports) files.Add(await export()); timeline.Add(Stage("exported")); SaveProgress?.Invoke(.95, "Closing the capture");
+                foreach (var export in exports)
+                {
+                    try { files.Add(await export()); }
+                    catch (Exception e) when (files.Count > 0)
+                    {
+                        throw new PartialSaveException(files, exports.Length, pipelines.Where(p => ranges[p].Count > 0).ElementAt(files.Count).Label, e);
+                    }
+                }
+                timeline.Add(Stage("exported")); SaveProgress?.Invoke(.95, "Closing the capture");
                 if (files.Count == 0) throw new IOException("Recording was too short to contain a video frame.");
                 ranges.Clear(); open.Clear(); Move(RecordingState.Idle);
                 if (!Replay) await StopPipelines(true); else await Journal(); timeline.Add(Stage("released"));
@@ -179,30 +204,37 @@ public sealed class CaptureCoordinator : IAsyncDisposable
     }
     // Live edges captured at the request, before waiting for the command gate (e.g. a Tick in progress).
     public Dictionary<string, double> RequestEdges() => pipelines.ToDictionary(p => p.Label, p => p.LiveEdge);
-    public async Task<IReadOnlyList<string>> SaveReplay(Dictionary<string, double>? requestEdges = null)
+    internal int AfterRetention { get; set; }
+    public async Task<IReadOnlyList<string>> SaveReplay(Dictionary<string, double>? requestEdges = null, int? requestSeconds = null)
     {
+        int seconds = requestSeconds ?? settings.ReplaySeconds;
+        var acceptedEdges = requestEdges ?? RequestEdges();
         await gate.WaitAsync(); try
         {
             if (!Replay) throw new InvalidOperationException("Start shadow recording first.");
             if (pipelines.Any(p => p.Frames == 0)) throw new InvalidOperationException("Shadow Recording is starting; no video yet. Try again in a moment.");
             var files = new List<string>();
             // The clip ends at the moment of the request, including a still screen before it.
-            var edges = pipelines.ToDictionary(p => p, p => requestEdges?.GetValueOrDefault(p.Label) ?? p.LiveEdge);
+            var edges = pipelines.ToDictionary(p => p, p => acceptedEdges.GetValueOrDefault(p.Label, p.LiveEdge));
             // The exact-start piece (≤ 1 s of encoding) is prepared during the wait below; the start is already known.
-            var prepared = pipelines.ToDictionary(p => p, p => { p.Refresh(); return p.Segments.Count == 0 ? null : MediaExport.PrepareHead(exe, settings, p, Math.Max(p.Segments.Min(s => s.Start), edges[p] - settings.ReplaySeconds)); });
+            var prepared = pipelines.ToDictionary(p => p, p => { p.Refresh(); return p.Segments.Count == 0 ? null : MediaExport.PrepareHead(exe, settings, p, Math.Max(p.Segments.Min(s => s.Start), edges[p] - seconds)); });
             try {
             var wait = Stopwatch.StartNew(); // with moving content the current one-second segment closes within ~1.2 s
             while (wait.Elapsed.TotalSeconds < 1.5) { foreach (var p in pipelines) p.Refresh(); if (pipelines.All(p => (p.Segments.LastOrDefault()?.End ?? 0) >= edges[p] - .05)) break; await Task.Delay(100); }
             DiagnosticLog.Write("replay-wait", $"segment close wait {wait.Elapsed.TotalSeconds:0.00} s");
             // Validate all sources before exporting any; partial multi-source success must not masquerade as complete.
             var windows = new Dictionary<CapturePipeline, LiveWindow>();
-            foreach (var p in pipelines) { p.Refresh(); windows[p] = ReplayWindow.Live(p.Segments, settings.ReplaySeconds, edges[p]) ?? throw new InvalidOperationException("Replay is warming up or has a gap. Wait for continuous history, then try again."); }
+            foreach (var p in pipelines) { p.Refresh(); windows[p] = ReplayWindow.Live(p.Segments, seconds, edges[p]) ?? throw new InvalidOperationException("Replay is warming up or has a gap. Wait for continuous history, then try again."); }
             foreach (var p in pipelines)
             {
-                var window = windows[p];
-                string? folder = games.TryGetValue(p, out var game) ? game.History.Classify(window.Range) : null;
-                string verified = await MediaExport.ExportReplay(exe, settings, p, window, "Replay " + p.Label, prepared[p]); // stream copy, full re-encode as fallback
-                files.Add(ReplayFolders.RouteVerified(settings.OutputDirectory, verified, folder));
+                try
+                {
+                    var window = windows[p];
+                    string? folder = games.TryGetValue(p, out var game) ? game.History.Classify(window.Range) : null;
+                    string verified = await MediaExport.ExportReplay(exe, settings, p, window, "Replay " + p.Label, prepared[p]); // stream copy, full re-encode as fallback
+                    files.Add(ReplayFolders.RouteVerified(settings.OutputDirectory, verified, folder));
+                }
+                catch (Exception e) when (files.Count > 0) { throw new PartialSaveException(files, pipelines.Count, p.Label, e); }
             }
             Notice?.Invoke($"Saved {files.Count} replay{(files.Count > 1 ? "s" : "")}."); return files;
             }
@@ -227,7 +259,7 @@ public sealed class CaptureCoordinator : IAsyncDisposable
                 p.Refresh();
                 if (ObserveReplayGame != null && games.TryGetValue(p, out var game)) game.History.Add(p.Position, ObserveReplayGame(game.Sources));
                 double? pin = ranges.TryGetValue(p, out var r) && r.Count > 0 ? r[0].Start : open.TryGetValue(p, out var start) ? start : null;
-                foreach (var segment in ReplayLogic.Trim(p.Segments, Replay ? Math.Max(settings.ReplaySeconds, retainSeconds) + 2 : 2, settings.ReplayBudgetBytes / pipelines.Count, pin)) { File.Delete(segment.Path); p.Segments.Remove(segment); }
+                foreach (var segment in ReplayLogic.Trim(p.Segments, Replay ? Math.Max(AfterRetention, Math.Max(settings.ReplaySeconds, retainSeconds)) + 2 : 2, settings.ReplayBudgetBytes / pipelines.Count, pin)) { File.Delete(segment.Path); p.Segments.Remove(segment); }
             }
         }
         catch (Exception e) { await Fail(new FaultSignals(e.Message.Contains("disk space"), false, false, null, e.Message)); }
@@ -246,17 +278,44 @@ public sealed class CaptureCoordinator : IAsyncDisposable
         foreach (var path in new[] { settings.OutputDirectory, recovery })
             if (new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace < 512L * 1024 * 1024) throw new IOException("Less than 512 MB of disk space remains. Capture stopped to protect existing files.");
     }
-    Task Journal() => sessionRoot == null ? Task.CompletedTask : File.WriteAllTextAsync(Path.Combine(sessionRoot, "recording.json"), JsonSerializer.Serialize(new { State, Replay, ranges = ranges.Select(p => new { p.Key.Label, Ranges = p.Value, Open = open.GetValueOrDefault(p.Key, -1) }) }));
-    async Task StopPipelines(bool clean = false)
+    Task Journal() => sessionRoot == null ? Task.CompletedTask : File.WriteAllTextAsync(Path.Combine(sessionRoot, "recording.json"), JsonSerializer.Serialize(new { State, Replay, SourceNames, settings.DesktopMono, settings.MicrophoneMono, ranges = ranges.Select(p => new { p.Key.Label, Ranges = p.Value, Open = open.GetValueOrDefault(p.Key, -1) }) }));
+    // Esc never publishes a video. Only the independent Advanced recorder may discard a live session.
+    internal async Task DiscardAdvanced()
     {
-        foreach (var p in pipelines) await p.DisposeAsync(); pipelines.Clear(); games.Clear(); AudioStatusChanged?.Invoke();
-        if (clean && !preserveRecovery && sessionRoot != null)
+        await gate.WaitAsync();
+        try
         {
-            string root = Path.GetFullPath(recovery).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            string target = Path.GetFullPath(sessionRoot);
-            if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new IOException("Recovery directory is outside the expected location.");
-            try { Directory.Delete(target, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Notice?.Invoke("Capture stopped. Some temporary files could not be removed; review Recovery files in Settings."); }
-            sessionRoot = null;
+            if (!FastFinish || Replay || State != RecordingState.Recording)
+                throw new InvalidOperationException("The recording could not be discarded. Check Recovery files.");
+            Move(RecordingState.Finalizing);
+            try { await StopPipelines(true, requireRemoval: true); Move(RecordingState.Idle); }
+            catch { Move(RecordingState.Faulted); throw; }
+        }
+        finally { gate.Release(); }
+    }
+
+    async Task StopPipelines(bool clean = false, bool requireRemoval = false)
+    {
+        // Relinquish ownership first. ResetFault, failed retries and Dispose cannot claim a retired session.
+        string? retired = sessionRoot;
+        sessionRoot = null;
+        foreach (var p in pipelines) await p.DisposeAsync();
+        pipelines.Clear(); games.Clear(); idleNoted.Clear(); ranges.Clear(); open.Clear();
+        AudioStatusChanged?.Invoke();
+        if (!clean || retired == null) return;
+        if (preserveRecovery)
+        {
+            if (requireRemoval) throw new IOException("Recording data retained in " + retired);
+            return;
+        }
+        string root = Path.GetFullPath(recovery).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string target = Path.GetFullPath(retired);
+        if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new IOException("Recovery directory is outside the expected location.");
+        try { Directory.Delete(target, true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (requireRemoval) throw new IOException("Could not fully discard the recording. Check " + target, e);
+            Notice?.Invoke("Capture stopped. Some temporary files could not be removed. Review Recovery files in Settings.");
         }
     }
     public void ResetFault() { if (State == RecordingState.Faulted) Move(RecordingState.Idle); }

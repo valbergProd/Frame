@@ -86,9 +86,9 @@ public static class ExportPlanner
     }
 
     // threads > 0 caps decoder, filter and encoder threads (low-impact export while capture is running).
-    public static List<string> Arguments(ExportRequest r, ExportPlan plan, string encoderId, bool hardware, string output, int threads = 0)
+    public static List<string> Arguments(ExportRequest r, ExportPlan plan, string encoderId, bool hardware, string output, int threads = 0, bool reservedOutput = false)
     {
-        var a = new List<string> { "-hide_banner", "-nostdin", "-v", "error", "-progress", "pipe:1", "-nostats", "-n" };
+        var a = new List<string> { "-hide_banner", "-nostdin", "-v", "error", "-progress", "pipe:1", "-nostats", reservedOutput ? "-y" : "-n" };
         if (threads > 0) a.AddRange(["-threads", threads.ToString(System.Globalization.CultureInfo.InvariantCulture), "-filter_complex_threads", "1"]);
         if (r.Range is { } range) a.AddRange(["-ss", N(Math.Max(0, range.Start))]);
         a.AddRange(["-i", r.Source]);

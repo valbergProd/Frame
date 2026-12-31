@@ -220,6 +220,20 @@ public partial class MainWindow
         target.Show(); motion.Start(); await Task.Delay(500);
         testSource = [TestTarget(target, "close-test")]; settings.ReplaySeconds = 30; settings.Fps = 30; settings.OutputHeight = 0; settings.BitrateMbps = 6;
         await Act(ToggleShadow); await Act(ToggleRecord); await Task.Delay(4000);
+        if (args.Contains("--close-parallel"))
+        {
+            settings.QuickVideosDirectory = Path.Combine(data, "Advanced");
+            settings.AdvancedRecordAudio = false;
+            await StartVideoRecording(testSource[0], false); dragRecording = true;
+            await Task.Delay(2000);
+            await StopDragVideo(cancelled: true); await AdvancedFinalized();
+            if (LastAdvancedVideo != null || Directory.EnumerateFiles(settings.QuickVideosDirectory, "*.mp4").Any())
+                throw new IOException("Cancelled video was published.");
+            await StartVideoRecording(testSource[0], false); dragRecording = true;
+            await Task.Delay(3000);
+        }
+        if (args.Contains("--close-failed-save"))
+            finalizing.Add(Task.FromException(new IOException("Synthetic Advanced save failure")));
         if (args.Contains("--close-still")) { motion.Stop(); await Task.Delay(2000); }
         if (args.Contains("--close-stuck-action")) await actions.WaitAsync(); // deliberately never released: exercises the real quit deadline
         if (args.Contains("--close-stuck-export"))

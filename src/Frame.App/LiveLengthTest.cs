@@ -29,11 +29,21 @@ public partial class MainWindow
             tick.Tick += (_, _) => ((System.Windows.Controls.Border)target.Content).Background = (n++ % 2 == 0) ? Brushes.DarkSlateGray : Brushes.SlateBlue; tick.Start();
             await Act(ToggleShadow); await Task.Delay(30_000);
             Check("Slider usable while Shadow Recording runs", engine.Replay && HistorySlider.IsEnabled, new { HistorySlider.IsEnabled, engine.Replay });
-            double first = await Save();
+            // Check the retention bound before saving. The capture clock keeps advancing during export
+            // while the save holds the coordinator gate and trimming is suspended.
+            var source = engine.Pipelines.Single();
+            double Retained() => source.LiveEdge - source.Segments.Min(s => s.Start);
+            double beforeSave = Retained();
+            Check("20 s history plus segment margin before export", beforeSave is > 20.5 and < 26, beforeSave);
+            var accepted = Save();
+            CommitHistory(10);
+            double first = await accepted;
+            Check("A length edit during save only affects the next request", settings.ReplaySeconds == 10 && Math.Abs(first - 20) < .6, first);
             Check("Save with 20 s history", Math.Abs(first - 20) < .6, first);
             CommitHistory(60);
+            double availableAtClick = Math.Min(60, Retained());
             double grownNow = await Save();
-            Check("Changed to 1 min during recording: saved at once, all retained history (20 s + 2 s margin) included", settings.ReplaySeconds == 60 && engine.Replay && grownNow is > 20.5 and < 26, grownNow);
+            Check("Changed to 1 min during recording: saved at once, all retained history (20 s + 2 s margin) included", settings.ReplaySeconds == 60 && engine.Replay && grownNow > 20.5 && Math.Abs(grownNow - availableAtClick) < .25, new { availableAtClick, grownNow });
             await Task.Delay(25_000);
             double grown = await Save();
             Check("The longer history fills up as recording continues", grown > grownNow + 20, new { before = grownNow, after = grown });

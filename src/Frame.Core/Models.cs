@@ -30,6 +30,7 @@ public sealed class Settings
     // null: migrate older files once displays are available. true follows Windows' current primary, rather than a device id.
     // SelectedDisplays holds deliberate secondary/multi-display choices; temporary recovery never overwrites them.
     public bool? FollowPrimaryDisplay { get; set; }
+    public int AfterSeconds { get; set; }
     public int Fps { get; set; } = 60;
     public int BitrateMbps { get; set; } = 20;
     public int OutputHeight { get; set; }
@@ -37,6 +38,11 @@ public sealed class Settings
     public bool Cursor { get; set; } = true;
     // Desktop audio is on for new installations; a saved choice always wins (settings files
     // contain every key). Microphone stays opt-in. Both follow the Windows default devices unless a device is chosen.
+    public bool DesktopMono { get; set; }
+    public bool MicrophoneMono { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MonoMix => (DesktopAudio || Microphone) && (!DesktopAudio || DesktopMono) && (!Microphone || MicrophoneMono);
+    public bool SeparateAudio { get; set; }
     public bool DesktopAudio { get; set; } = true;
     public bool Microphone { get; set; }
     public string? OutputDevice { get; set; }
@@ -86,6 +92,7 @@ public sealed class Settings
     public int AdvancedOutputHeight { get; set; }
     public bool AdvancedCursor { get; set; } = true;
     public string AdvancedEncoder { get; set; } = "auto";
+    public bool AdvancedMono { get; set; }
     public bool AdvancedRecordAudio { get; set; } = true;
     // True once Advanced's video settings (above) were also imported (the folders/shortcuts import has its own flag, QuickCaptureImported).
     public bool QuickCaptureVideoImported { get; set; }
@@ -98,7 +105,7 @@ public sealed class Settings
     public CustomDestination? ShareCustom { get; set; }
     // "Open" (0.5.4): brings FRAME to the front from anywhere, also from the tray. "Shadow" (0.5.4): starts/stops Shadow
     // Recording; not set until the user chooses one (never takes over a combination). Key 0 = not set.
-    public Hotkey[] Hotkeys { get; set; } = [new("Record", 6, 0x52), new("Pause", 6, 0x50), new("Replay", 6, 0x53), new("Monitors", 6, 0x4D), new("Open", 3, 0x46), new("Shadow", 0, 0), .. QuickCaptureHotkeys.Defaults];
+    public Hotkey[] Hotkeys { get; set; } = [new("Record", 6, 0x52), new("Pause", 6, 0x50), new("Replay", 6, 0x53), new("Monitors", 6, 0x4D), new("Open", 3, 0x46), new("Shadow", 0, 0), new("Latest", 0, 0), new("Moment", 0, 0), .. QuickCaptureHotkeys.Defaults];
     public static readonly Hotkey DefaultOpen = new("Open", 3, 0x46); // Ctrl + Alt + F
     public void Validate()
     {
@@ -124,7 +131,8 @@ public static class CaptureSettings
     public static bool Differ(Settings a, Settings b) =>
         a.Fps != b.Fps || a.OutputHeight != b.OutputHeight || a.BitrateMbps != b.BitrateMbps || a.ReplayBudgetEnabled != b.ReplayBudgetEnabled || (a.ReplayBudgetEnabled && a.ReplayBudgetMb != b.ReplayBudgetMb)
         || (a.OutputDevice ?? "") != (b.OutputDevice ?? "") || (a.InputDevice ?? "") != (b.InputDevice ?? "") || a.Cursor != b.Cursor || a.Combined != b.Combined
-        || a.FfmpegPath != b.FfmpegPath || a.Encoder != b.Encoder || a.DesktopAudio != b.DesktopAudio || a.Microphone != b.Microphone;
+        || a.DesktopMono != b.DesktopMono || a.MicrophoneMono != b.MicrophoneMono
+        || a.SeparateAudio != b.SeparateAudio || a.FfmpegPath != b.FfmpegPath || a.Encoder != b.Encoder || a.DesktopAudio != b.DesktopAudio || a.Microphone != b.Microphone;
 }
 public static class SettingsStore
 {
@@ -146,6 +154,8 @@ public static class SettingsStore
         // Settings from before the optional disk limit: the limit used to be always on. A budget the user changed from the default stays on; the untouched default is dropped (no limit).
         if (!document.RootElement.TryGetProperty(nameof(Settings.ReplayBudgetEnabled), out _)) s.ReplayBudgetEnabled = s.ReplayBudgetMb != 1024;
         // Settings from before Quick capture: add its shortcuts as "not set".
+        if (!s.Hotkeys.Any(h => h.Action == "Moment")) s.Hotkeys = [.. s.Hotkeys, new Hotkey("Moment", 0, 0)];
+        if (!s.Hotkeys.Any(h => h.Action == "Latest")) s.Hotkeys = [.. s.Hotkeys, new Hotkey("Latest", 0, 0)];
         s.Hotkeys = QuickCaptureHotkeys.WithDefaults(s.Hotkeys);
         s.Validate(); return s;
     }
@@ -159,6 +169,32 @@ public static class SettingsStore
 }
 public static class Files
 {
+    // Only a successfully created, job-specific file may be overwritten by FFmpeg.
+    public static string ReservePartial(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, $".frame-{Guid.NewGuid():N}.partial.mp4");
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        return path;
+    }
+
+    // Commit in the same directory. A competing writer wins the name, never loses its file.
+    public static string PublishVideo(string partial, string kind)
+    {
+        string folder = Path.GetDirectoryName(Path.GetFullPath(partial))!;
+        string stem = $"FRAME {DateTime.Now:yyyy-MM-dd HH-mm-ss} {kind}";
+        for (int i = 0; i < 1000; i++)
+        {
+            string path = Path.Combine(folder, stem + (i == 0 ? "" : $" ({i})") + ".mp4");
+            try { File.Move(partial, path); return path; }
+            catch (IOException) when (File.Exists(path)) { }
+        }
+        throw new IOException("Could not find an available video filename.");
+    }
+
+    public static string VideoTarget(string path) =>
+        Path.GetFullPath(path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ? path : path + ".mp4");
+
     public static string Reserve(string folder, string kind, string extension)
     {
         Directory.CreateDirectory(folder);

@@ -64,7 +64,18 @@ public sealed class TrimWindow : Window
     {
         var root = new Grid { Margin = new Thickness(32, 24, 32, 22) };
         foreach (var h in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto }) root.RowDefinitions.Add(new RowDefinition { Height = h });
-        var head = new StackPanel(); var eyebrow = new TextBlock { Text = "T R I M" }; eyebrow.SetResourceReference(StyleProperty, "Eyebrow"); head.Children.Add(eyebrow);
+        var head = new StackPanel(); var eyebrow = new TextBlock { Text = "T R I M" }; eyebrow.SetResourceReference(StyleProperty, "Eyebrow"); var tools = new DockPanel();
+        var highlights = Small("Highlights");
+        DockPanel.SetDock(highlights, Dock.Right); tools.Children.Add(highlights); tools.Children.Add(eyebrow); head.Children.Add(tools);
+        highlights.Click += (_,_) =>
+        {
+            if (Owner is MainWindow app && selection != null && export == null)
+            {
+                Pause();
+                app.ShowStudio(this, [source], new(selection.Start, selection.End), timeline.Position);
+                timeline.Moments = app.ReadMoments(source); timeline.InvalidateVisual();
+            }
+        };
         title.Text = Path.GetFileNameWithoutExtension(source); head.Children.Add(title); root.Children.Add(head);
 
         var stage = new Grid { Margin = new Thickness(0, 16, 0, 0), Background = Brushes.Black, ClipToBounds = true };
@@ -135,6 +146,7 @@ public sealed class TrimWindow : Window
             if (closed) return;
             selection = new TrimSelection(media.Duration, media.Fps);
             selection.Changed += SyncFields;
+            if (Owner is MainWindow app) timeline.Moments = app.ReadMoments(source);
             timeline.Attach(selection, ThumbnailCount);
             Enable(true); SyncFields();
             status.Text = $"{media.Width} × {media.Height} · {media.Fps:0.##} FPS · {TimeText.Format(media.Duration)}";
@@ -173,6 +185,11 @@ public sealed class TrimWindow : Window
         {
             try
             {
+                if (media!.HasAudio && timeline.Waveform == null)
+                {
+                    timeline.Waveform = await WaveformImage(ffmpeg,source,token);
+                    timeline.InvalidateVisual();
+                }
                 await Task.Run(() => ShareExportJob.Thumbnails(ffmpeg, source, media!.Duration, ThumbnailCount, 72, cache, (i, path) =>
                 {
                     var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.DecodePixelHeight = 72; image.UriSource = new Uri(path); image.EndInit(); image.Freeze();
@@ -182,6 +199,27 @@ public sealed class TrimWindow : Window
             catch (OperationCanceledException) { }
             catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { previewStatus("Timeline previews are unavailable; trimming still works."); }
         }
+    }
+    internal static async Task<BitmapSource?> WaveformImage(string exe, string file, CancellationToken token)
+    {
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            limit.CancelAfter(TimeSpan.FromSeconds(45));
+            using var p = Backend.Start(exe,["-v","error","-nostdin","-i",file,"-filter_complex",
+                "[0:a:0]aresample=4000,showwavespic=s=1600x64:colors=0x65E3D5:scale=sqrt[v]","-map","[v]","-frames:v","1","-c:v","png","-f","image2pipe","pipe:1"]);
+            using var stop = limit.Token.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch (Exception) { } });
+            _ = p.StandardError.ReadToEndAsync();
+            using var bytes = new MemoryStream();
+            await p.StandardOutput.BaseStream.CopyToAsync(bytes);
+            await p.WaitForExitAsync();
+            if (p.ExitCode != 0 || bytes.Length == 0 || limit.IsCancellationRequested) return null;
+            bytes.Position = 0;
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.StreamSource = bytes; bitmap.EndInit(); bitmap.Freeze();
+            return bitmap;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception) { return null; }
     }
     void previewStatus(string text) { if (!closed && status.Text.Length < 90) status.Text = text; }
 
@@ -272,12 +310,13 @@ public sealed class TrimWindow : Window
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             Title = "Save clip as", InitialDirectory = SaveToStart(), FileName = SuggestedName(), DefaultExt = ".mp4", AddExtension = true,
-            Filter = "MP4 video (*.mp4)|*.mp4|All files (*.*)|*.*", OverwritePrompt = true, CheckPathExists = true, ValidateNames = true, AddToRecent = false
+            Filter = "MP4 video (*.mp4)|*.mp4|All files (*.*)|*.*", OverwritePrompt = false, CheckPathExists = true, ValidateNames = true, AddToRecent = false
         };
         if (dialog.ShowDialog(this) != true) return;
-        string chosen = dialog.FileName;
-        if (!chosen.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) chosen += ".mp4"; // the export is always MP4
-        await Save(Path.GetDirectoryName(chosen)!, chosen, File.Exists(chosen));
+        string chosen = Files.VideoTarget(dialog.FileName);
+        bool replace = File.Exists(chosen);
+        if (replace && !QuietDialog.Confirm(this, "Replace video?", $"Replace this existing file?\n\n{chosen}", "Replace")) return;
+        await Save(Path.GetDirectoryName(chosen)!, chosen, replace);
     }
     internal string SaveToStart()
     {

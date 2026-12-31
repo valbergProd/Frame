@@ -17,7 +17,7 @@ public static class BlackRecording
     public const int MinFrames = 2;
 
     /// <summary>The text FRAME shows. It only explains; it does not suggest ways around the protection.</summary>
-    public const string Explanation = "The recording is almost completely black. Video from streaming services (Netflix, Disney+, Prime Video and similar) and other protected video is blanked by Windows and the browser for every screen recorder, FRAME included; the page around the video (controls, subtitles) is still recorded. Other content (YouTube, local files, games, web pages) is not affected.";
+    public const string Explanation = "The sample frames were almost black. Check playback and the selected area. Dark scenes and protected content can both cause this.";
 
     static readonly Regex Value = new(@"lavfi\.signalstats\.(YAVG|YHIGH)=([0-9.]+)", RegexOptions.Compiled);
 
